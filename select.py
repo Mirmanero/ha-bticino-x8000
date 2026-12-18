@@ -78,11 +78,10 @@ class BticinoFunctionSelect(SelectEntity):
                 setpoint=status.setpoint,
             )
         elif mode == "BOOST":
-            boost_time = int(status.raw_params.get("boostTime", 30))
             await self._async_set_mode(
                 mode="BOOST",
                 function=new_function,
-                boost_minutes=boost_time,
+                boost_minutes=status.boost_minutes,
             )
         else:
             # AUTOMATIC or unknown

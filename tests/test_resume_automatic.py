@@ -232,3 +232,40 @@ def test_diagnostic_attributes(modules):
     t.status.use_date_and_time_validity = "FALSE"
     assert e.extra_state_attributes["program_number"] == 3
     assert e.extra_state_attributes["use_date_and_time_validity"] == "FALSE"
+
+
+def boost_state(minutes, function="HEATING"):
+    """device_state report for an active boost: no boostTime is echoed back."""
+    return dict(mode="BOOST", function=function, use_date_and_time_validity="TRUE",
+                init_date_and_time_validity="2026-12-18T10:00:00",
+                end_date_and_time_validity=(
+                    f"2026-12-18T{10 + minutes // 60:02}:{minutes % 60:02}:00"))
+
+
+@pytest.mark.parametrize("minutes,preset", [(30, "boost_30"), (60, "boost_60"),
+                                            (90, "boost_90")])
+def test_boost_preset_follows_device_timer(modules, minutes, preset):
+    m = modules
+    t = setup_thermostat(m, boost_state(minutes))
+    e = m.climate.BticinoClimateEntity(t, types.SimpleNamespace(data={"host": "x"}))
+    assert e.preset_mode == preset
+
+
+@pytest.mark.parametrize("raw,preset", [("60", "boost_60"), ("90.0", "boost_90"),
+                                        ("garbage", "boost_30")])
+def test_boost_preset_prefers_reported_boost_time(modules, raw, preset):
+    m = modules
+    t = setup_thermostat(m, dict(mode="BOOST", function="HEATING", boostTime=raw))
+    e = m.climate.BticinoClimateEntity(t, types.SimpleNamespace(data={"host": "x"}))
+    assert e.preset_mode == preset
+
+
+def test_function_switch_keeps_boost_duration(modules):
+    m = modules
+    t = setup_thermostat(m, boost_state(90))
+    t.set_mode = AsyncMock(return_value=True)
+    select = m.select.BticinoFunctionSelect(t, types.SimpleNamespace(data={"host": "x"}))
+    select.async_write_ha_state = MagicMock()
+    asyncio.run(select.async_select_option("cooling"))
+    assert t.set_mode.call_args.kwargs["boost_minutes"] == 90
+    assert t.set_mode.call_args.kwargs["function"] == "COOLING"
