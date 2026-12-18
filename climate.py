@@ -140,12 +140,11 @@ class BticinoClimateEntity(ClimateEntity):
         """Return the current preset mode."""
         status = self._thermostat.status
         if status.mode == "BOOST":
-            boost_time = status.raw_params.get("boostTime")
-            if boost_time == "60":
-                return PRESET_BOOST_60
-            if boost_time == "90":
-                return PRESET_BOOST_90
-            return PRESET_BOOST_30
+            return {
+                30: PRESET_BOOST_30,
+                60: PRESET_BOOST_60,
+                90: PRESET_BOOST_90,
+            }[status.boost_minutes]
         if status.mode == "PROTECTION":
             return PRESET_PROTECTION
         return PRESET_NONE
