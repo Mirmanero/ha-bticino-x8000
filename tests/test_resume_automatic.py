@@ -47,6 +47,9 @@ def modules(monkeypatch):
     class HAError(Exception):
         pass
 
+    class ConfigEntryNotReady(HAError):
+        pass
+
     platform = types.SimpleNamespace(async_register_entity_service=MagicMock())
 
     interfaces = {
@@ -63,7 +66,8 @@ def modules(monkeypatch):
                                 "UnitOfTemperature": types.SimpleNamespace(CELSIUS="C")},
         "homeassistant.core": {"HomeAssistant": object, "callback": lambda fn: fn,
                                "SupportsResponse": types.SimpleNamespace(ONLY="only")},
-        "homeassistant.exceptions": {"HomeAssistantError": HAError},
+        "homeassistant.exceptions": {"HomeAssistantError": HAError,
+                                     "ConfigEntryNotReady": ConfigEntryNotReady},
         "homeassistant.helpers": {},
         "homeassistant.helpers.entity_platform": {"AddEntitiesCallback": object,
                                                   "async_get_current_platform": lambda: platform},
