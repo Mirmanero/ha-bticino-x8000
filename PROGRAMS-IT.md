@@ -1,4 +1,4 @@
-# Gestione programmi BTicino — beta 1.3.0-beta.4
+# Gestione programmi BTicino — beta 1.3.0-beta.5
 
 Questa versione aggiunge un editor grafico e una selezione del programma attivo. I programmi sono salvati nel termostato: HA serve per modificarli o selezionarli, non per inviare una temperatura a ogni fascia.
 
@@ -10,7 +10,7 @@ Questa versione aggiunge un editor grafico e una selezione del programma attivo.
 4. Apri **Impostazioni → Plance → menu in alto a destra → Risorse** e aggiungi:
 
    ```text
-   /bticino_thermostat_static/bticino-programs-card.js?v=1.3.0-beta.4
+   /bticino_thermostat_static/bticino-programs-card.js?v=1.3.0-beta.5
    ```
 
    Scegli il tipo **Modulo JavaScript**. Se la gestione delle risorse è configurata in YAML, aggiungi lo stesso URL come risorsa `module` nella configurazione esistente.

@@ -10,7 +10,7 @@ This is a development build based on Mirmanero/ha-bticino-x8000, not an upstream
 2. Replace its complete contents with the development package, including `frontend/`, `program_manager.py`, `program_api.py`, and `button.py`.
 3. Restart Home Assistant. Keep the existing integration/configuration; no PIN/account re-entry or thermostat reset is required. Re-enable the local integration if it was disabled for a separate VPN client.
 4. Under **Settings → Dashboards → Resources**, add:
-   - URL: `/bticino_thermostat_static/bticino-programs-card.js?v=1.3.0-beta.4`
+   - URL: `/bticino_thermostat_static/bticino-programs-card.js?v=1.3.0-beta.5`
    - Type: **JavaScript module**.
 5. Reload the browser, then add **BTicino Programs** from the dashboard card picker and choose the climate entity. The visual configuration editor only needs the thermostat and an optional title.
 

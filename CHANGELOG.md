@@ -1,6 +1,12 @@
 # Development changelog
 
-## 1.3.0-beta.4 — unreleased
+## 1.3.0-beta.5
+
+- Fix the climate entity failing to load (`AttributeError: 'NoneType' object has no attribute 'on_connect'`) when the first connection to the thermostat was closed during setup (#8, #10).
+- Don't close the shared thermostat connection when the climate entity is removed, so sensors, selects and buttons keep working (#9).
+- Report the actual boost duration (30/60/90 min) instead of always `boost_30`, and keep it when switching heating/cooling during a boost (#11).
+
+## 1.3.0-beta.4
 
 - Make the standalone Today card a compact dashboard strip: only the timeline, temperatures and hour axis, with no title or summary panels.
 - Keep the full view in the editor; standalone users can opt in with `show_details: true`.
