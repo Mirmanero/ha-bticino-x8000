@@ -1,4 +1,8 @@
-# Development changelog
+# Changelog
+
+## 1.3.0
+
+Stable release of the 1.3.0 line: everything from 1.3.0-beta.1 to 1.3.0-beta.5 below, with no further changes.
 
 ## 1.3.0-beta.5
 

@@ -1,16 +1,16 @@
-# Gestione programmi BTicino — beta 1.3.0-beta.5
+# Gestione programmi BTicino — 1.3.0
 
 Questa versione aggiunge un editor grafico e una selezione del programma attivo. I programmi sono salvati nel termostato: HA serve per modificarli o selezionarli, non per inviare una temperatura a ogni fascia.
 
-## Installazione tramite Studio Code Server
+## Installazione
 
 1. Salva una copia dell'attuale cartella `/config/custom_components/bticino_thermostat` fuori da `custom_components`.
-2. Estrai il pacchetto e sostituisci il contenuto completo della cartella omonima, includendo la nuova cartella `frontend`.
+2. Aggiorna l'integrazione alla 1.3.0 tramite HACS, oppure estrai i file della release e sostituisci il contenuto completo della cartella omonima, includendo la cartella `frontend`.
 3. Riavvia completamente Home Assistant. Mantieni la configurazione dell'integrazione esistente; non devi reinserire PIN o account. Se era stata disabilitata per le prove via VPN, riattiva l'integrazione locale.
 4. Apri **Impostazioni → Plance → menu in alto a destra → Risorse** e aggiungi:
 
    ```text
-   /bticino_thermostat_static/bticino-programs-card.js?v=1.3.0-beta.5
+   /bticino_thermostat_static/bticino-programs-card.js?v=1.3.0
    ```
 
    Scegli il tipo **Modulo JavaScript**. Se la gestione delle risorse è configurata in YAML, aggiungi lo stesso URL come risorsa `module` nella configurazione esistente.
@@ -55,7 +55,7 @@ Durante Manuale, Boost, Protezione o Off, il programma non viene mostrato come i
 
 ## Fasce e livelli
 
-Il primo orario è sempre `00:00`; ogni livello resta valido fino all'orario successivo. Per una fase 10:00–11:00, inserisci il livello desiderato alle 10:00 e quello successivo alle 11:00. Sono consentite fino a otto fasce per giorno in questa beta.
+Il primo orario è sempre `00:00`; ogni livello resta valido fino all'orario successivo. Per una fase 10:00–11:00, inserisci il livello desiderato alle 10:00 e quello successivo alle 11:00. Sono consentite fino a otto fasce per giorno.
 
 I livelli Giorno, Notte, Fuori casa e Protezione sono quelli configurati sul termostato. La scheda mostra anche i gradi quando disponibili, ma non modifica le temperature globali. Se ne viene segnalata la verifica incompleta, confrontale con l'app.
 
@@ -82,7 +82,7 @@ Per modificare dal nuovo editor serve un account amministratore. Le entità nati
 
 ## Salvataggi, conflitti e ripristino
 
-Prima di modificare/eliminare un programma esistente, HA ne conserva una copia. Se la copia non può essere salvata, la scrittura sul termostato viene fermata. Le ultime venti copie per dispositivo sono mantenute nella memoria persistente di HA; questa beta non ha ancora una schermata per ripristinarle automaticamente.
+Prima di modificare/eliminare un programma esistente, HA ne conserva una copia. Se la copia non può essere salvata, la scrittura sul termostato viene fermata. Le ultime venti copie per dispositivo sono mantenute nella memoria persistente di HA; questa versione non ha ancora una schermata per ripristinarle automaticamente.
 
 Se il programma è cambiato nell'app dopo l'apertura dell'editor, il salvataggio viene bloccato. Puoi esportare la bozza prima di ricaricare. Per un esito incerto o una perdita di connessione, premi Aggiorna e controlla il programma: non ripetere il salvataggio alla cieca.
 
@@ -94,4 +94,4 @@ La VPN serve solo per eventuali prove dirette da questo PC. L'editor usa la conn
 
 I dettagli tecnici e i limiti sono in `PROGRAMS.md`; i test sono riproducibili con `requirements-dev.txt`, `tests/run_offline.py` e `npm run test:frontend`. La scheda non richiede Node.js su HA e non carica librerie esterne.
 
-La creazione del programma test è stata verificata sul dispositivo. L'utente ha inoltre confermato il funzionamento della beta nella propria installazione HA; i singoli casi della checklist, comprese modifica, eliminazione e autorizzazioni, restano da verificare prima di una release stabile.
+La creazione del programma test è stata verificata sul dispositivo e l'editor è in uso su un'installazione HA reale. Modifica, eliminazione e autorizzazioni sono coperte dai test offline, ma non sono ancora state verificate caso per caso sul dispositivo.

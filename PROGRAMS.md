@@ -2,15 +2,15 @@
 
 The editor writes complete weekly profiles into the thermostat. Home Assistant does not send temperatures at every transition: the device executes the saved schedule independently.
 
-This is a development build based on Mirmanero/ha-bticino-x8000, not an upstream release. Create/read-back was verified on one X8000 Gen 1 and the user reports the first HA beta works. The simplified editor and Today card in beta.2 have browser coverage; detailed device acceptance checks remain before a stable release.
+Create/read-back was verified on an X8000 Gen 1, and the editor is in use on a real Home Assistant installation. Edit, delete and permission handling are covered by offline tests but have not been checked case by case on a device: rely on the automatic backups described below, and use the acceptance checklist when trying it on a new setup.
 
 ## Install
 
 1. Back up `custom_components/bticino_thermostat` outside `custom_components`.
-2. Replace its complete contents with the development package, including `frontend/`, `program_manager.py`, `program_api.py`, and `button.py`.
+2. Update the integration to 1.3.0 via HACS, or replace the folder's complete contents with the release files, including `frontend/`, `program_manager.py`, `program_api.py`, and `button.py`.
 3. Restart Home Assistant. Keep the existing integration/configuration; no PIN/account re-entry or thermostat reset is required. Re-enable the local integration if it was disabled for a separate VPN client.
 4. Under **Settings → Dashboards → Resources**, add:
-   - URL: `/bticino_thermostat_static/bticino-programs-card.js?v=1.3.0-beta.5`
+   - URL: `/bticino_thermostat_static/bticino-programs-card.js?v=1.3.0`
    - Type: **JavaScript module**.
 5. Reload the browser, then add **BTicino Programs** from the dashboard card picker and choose the climate entity. The visual configuration editor only needs the thermostat and an optional title.
 
@@ -80,7 +80,7 @@ The standalone `read_temperature_presets` action remains strict by default. Its 
 
 Before overwriting/deleting an existing program, its fresh device revision must match the one opened in the editor. A mismatch blocks the write and preserves the draft, allowing export before reloading.
 
-The previous program is persisted before a write in HA storage under `bticino_thermostat_<config_entry_id>_program_backups`, keeping the last 20 snapshots per thermostat. These snapshots contain profile XML and metadata only, never the device configuration/PIN/cloud account. A storage failure aborts the write. This beta has JSON import/export in the UI; automatic rollback and a backup-history restore screen are not implemented.
+The previous program is persisted before a write in HA storage under `bticino_thermostat_<config_entry_id>_program_backups`, keeping the last 20 snapshots per thermostat. These snapshots contain profile XML and metadata only, never the device configuration/PIN/cloud account. A storage failure aborts the write. This version has JSON import/export in the UI; automatic rollback and a backup-history restore screen are not implemented.
 
 After an ACK, the new program is read back and compared semantically, because the device may reformat XML. The profile checksum must be verified. A timeout after sending a write has an uncertain outcome: the editor instructs the user to refresh and inspect, never retries the write automatically.
 
@@ -119,4 +119,4 @@ Browser tests write screenshots/results under `test-results/`, which is ignored.
 - Select a test program at a supervised time; verify the reported mode and number, then restore the intended program.
 - Delete only an inactive test program; check that the active one remains unchanged.
 - Cross an actual schedule boundary with HA stopped to verify device execution independently of HA.
-- Remove the beta resource and restore the saved integration folder to roll back the UI/backend. Device programs are retained; restore any intentionally changed schedule via the app if needed.
+- Remove the card resource and restore the saved integration folder to roll back the UI/backend. Device programs are retained; restore any intentionally changed schedule via the app if needed.
