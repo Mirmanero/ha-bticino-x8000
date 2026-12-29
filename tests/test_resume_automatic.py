@@ -39,6 +39,7 @@ def modules(monkeypatch):
         OFF = "off"
         AUTO = "auto"
         HEAT = "heat"
+        COOL = "cool"
 
     class Features(IntFlag):
         TARGET_TEMPERATURE = 1
@@ -212,6 +213,35 @@ def test_climate_preserves_function_and_surfaces_rejection(modules, command):
         asyncio.run(call)
     assert t.set_mode.call_args.kwargs["function"] == "COOLING"
     assert t.status.mode == "PROTECTION"
+
+
+@pytest.mark.parametrize("function,mode,expected", [
+    ("HEATING", "MANUAL", "heat"), ("HEATING", "BOOST", "heat"), (None, "MANUAL", "heat"),
+    ("COOLING", "MANUAL", "cool"), ("COOLING", "BOOST", "cool"),
+    ("COOLING", "AUTOMATIC", "auto"), ("COOLING", "OFF", "off"), ("COOLING", "PROTECTION", "off")])
+def test_manual_control_is_reported_as_heat_or_cool_by_function(modules, function, mode, expected):
+    m = modules
+    e, t = entity(m)
+    t.status.function, t.status.mode = function, mode
+    assert e.hvac_mode == m.Modes(expected)
+
+
+@pytest.mark.parametrize("function,manual", [("HEATING", "heat"), (None, "heat"), ("COOLING", "cool")])
+def test_offered_modes_follow_the_current_function(modules, function, manual):
+    m = modules
+    e, t = entity(m)
+    t.status.function = function
+    assert e.hvac_modes == [m.Modes.OFF, m.Modes.AUTO, m.Modes(manual)]
+
+
+@pytest.mark.parametrize("function", ["HEATING", "COOLING"])
+@pytest.mark.parametrize("requested", ["heat", "cool"])
+def test_heat_and_cool_both_mean_manual_and_never_change_function(modules, function, requested):
+    m = modules
+    e, t = entity(m)
+    t.status.function, t.status.setpoint = function, 21.5
+    asyncio.run(e.async_set_hvac_mode(m.Modes(requested)))
+    t.set_mode.assert_awaited_once_with(mode="MANUAL", function=function, setpoint=21.5)
 
 
 def test_missing_schedule_error_is_visible_in_ha(modules):
