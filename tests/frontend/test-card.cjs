@@ -282,6 +282,24 @@ const server = http.createServer((req,res) => {
     assert.match(await p.locator('.strip-status').getAttribute('aria-label'),/sospeso/);
     assert.equal(await p.locator('.today-summary').count(),0);
   },'?today=1&compact=1');
+  await test('a slot without a preset does not break the card',async p=>{
+    await p.evaluate(()=>{demoPrograms[2].days.monday[1].preset=null});
+    await p.locator('[data-action=refresh]').click();await p.waitForFunction(()=>!demoCard._busy);
+    assert.equal(await p.locator('.periods .period').count(),7);
+    assert.equal(await p.locator('.periods .period').nth(1).locator('strong.protection').count(),1);
+    await p.locator('[data-action=view][data-view=today]').click();await p.waitForFunction(()=>!demoCard._busy);
+    assert.equal(await p.locator('.day-segment').count(),7);
+    assert.match(await p.locator('.day-segment').nth(1).getAttribute('class'),/^day-segment protection( |$)/);
+  });
+  await test('an unexpected preset value stays out of the markup',async p=>{
+    await p.evaluate(()=>{demoPrograms[2].days.monday[1].preset='DAY" data-injected="1'});
+    await p.locator('[data-action=refresh]').click();await p.waitForFunction(()=>!demoCard._busy);
+    assert.equal(await p.locator('.periods .period').count(),7);
+    assert.equal(await p.locator('[data-injected]').count(),0);
+    await p.locator('[data-action=view][data-view=today]').click();await p.waitForFunction(()=>!demoCard._busy);
+    assert.equal(await p.locator('.day-segment').count(),7);
+    assert.equal(await p.locator('[data-injected]').count(),0);
+  });
   await browser.close();server.close();
   fs.writeFileSync(path.join(out,'bticino-programs-ui-test-results.json'),JSON.stringify(tests,null,2));
   console.log(JSON.stringify(tests,null,2));if(tests.some(t=>!t.passed))process.exitCode=1;

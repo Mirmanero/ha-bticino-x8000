@@ -43,6 +43,8 @@ const LABELS = {
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clone = value => JSON.parse(JSON.stringify(value));
 const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+// CSS class of a slot. The preset comes from the thermostat's program file, which is not validated on read.
+const tone = preset => PRESETS.includes(preset) ? preset.toLowerCase() : "protection";
 Object.assign(LABELS.it, { today: "Oggi", programs: "Programmi", editDay: "Modifica fasce", done: "Fine modifica", more: "Altre opzioni", until: "fino alle", from: "Dalle", to: "Alle", now: "Adesso", next: "Prossima fascia", tomorrow: "Domani", daily: "La giornata", actual: "Obiettivo attuale", noActive: "Nessun programma automatico in esecuzione", paused: "Il programma è sospeso: è attiva una forzatura o un’altra modalità.", scheduled: "Fasce previste dal programma", timezone: "Orari di Home Assistant", fullDay: "Tutto il giorno", readProgram: "Programma da consultare", todayTitle: "Termostato · oggi", chooseDay: "Scegli un giorno per vedere le fasce. Premi Modifica fasce per cambiarle.", clockNote: "La fascia è calcolata dall’orario di HA; l’obiettivo attuale è riportato dal termostato.", review: "Salva le modifiche prima di attivare il programma." });
 Object.assign(LABELS.en, { today: "Today", programs: "Programs", editDay: "Edit times", done: "Done editing", more: "More options", until: "until", from: "From", to: "To", now: "Now", next: "Next period", tomorrow: "Tomorrow", daily: "Today's schedule", actual: "Current target", noActive: "No automatic program running", paused: "The schedule is paused by an override or another mode.", scheduled: "Scheduled periods", timezone: "Home Assistant time", fullDay: "All day", readProgram: "Browse a program", todayTitle: "Thermostat · today", chooseDay: "Choose a day to see its periods. Use Edit times to change them.", clockNote: "The period is calculated using HA time; the current target is reported by the thermostat.", review: "Save changes before activating the program." });
 
@@ -268,7 +270,7 @@ class BticinoProgramsCard extends HTMLElement {
         const start = minutes(slot.time), end = index + 1 < slots.length ? minutes(slots[index + 1].time) : 1440;
         const width = Math.max(0, (end - start) / 14.4);
         const label = `${slot.time}–${index + 1 < slots.length ? slots[index + 1].time : "24:00"}: ${this._presetLabel(slot.preset)}`;
-        return `<span class="segment ${PRESETS.includes(slot.preset) ? slot.preset.toLowerCase() : "protection"}" style="width:${Number.isFinite(width) ? width : 0}%" title="${esc(label)}" aria-label="${esc(label)}"></span>`;
+        return `<span class="segment ${tone(slot.preset)}" style="width:${Number.isFinite(width) ? width : 0}%" title="${esc(label)}" aria-label="${esc(label)}"></span>`;
       }).join("");
       return `<button class="week-row ${this._day === day ? "selected" : ""}" data-action="day" data-day="${day}" aria-label="${esc(this._t("weekdaysLong")[i])}"><span>${esc(this._t("weekdaysShort")[i])}</span><span class="timeline">${segments}</span></button>`;
     }).join("") + '<div class="axis"><span></span><div><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>';
@@ -289,7 +291,7 @@ class BticinoProgramsCard extends HTMLElement {
     return { day: parts.weekday.toLowerCase(), time: `${parts.hour}:${parts.minute}`, minute: Number(parts.hour) * 60 + Number(parts.minute), zone };
   }
   _periods(slots, current = -1) {
-    return `<ol class="periods">${slots.map((slot, i) => `<li class="period ${i === current ? "current" : ""}"><span class="period-time">${esc(slot.time)} <span>–</span> ${esc(slots[i + 1]?.time || "24:00")}</span><strong class="${slot.preset.toLowerCase()}"><i></i>${esc(this._presetLabel(slot.preset))}</strong>${i === current ? `<span class="now-badge">${esc(this._t("now"))}</span>` : ""}</li>`).join("")}</ol>`;
+    return `<ol class="periods">${slots.map((slot, i) => `<li class="period ${i === current ? "current" : ""}"><span class="period-time">${esc(slot.time)} <span>–</span> ${esc(slots[i + 1]?.time || "24:00")}</span><strong class="${tone(slot.preset)}"><i></i>${esc(this._presetLabel(slot.preset))}</strong>${i === current ? `<span class="now-badge">${esc(this._t("now"))}</span>` : ""}</li>`).join("")}</ol>`;
   }
   _dayTimeline(slots, current, clock, compact = false) {
     const inspected = this._inspected;
@@ -301,11 +303,11 @@ class BticinoProgramsCard extends HTMLElement {
         const label = `${s.time}–${slots[i + 1]?.time || "24:00"} · ${this._presetLabel(s.preset)}`;
         const value = this._catalog.temperatures?.[this._catalog.function === "COOLING" ? "cooling" : "heating"]?.[s.preset];
         const shortLabel = value == null ? this._presetLabel(s.preset) : `${Number(value).toLocaleString(this._hass?.language)}°`;
-        return `<button class="day-segment ${s.preset.toLowerCase()} ${i === current ? "current" : ""}" data-action="inspect-period" data-index="${i}" style="width:${width}%" aria-label="${esc(label)}" aria-pressed="${selected === i}" title="${esc(label)}"><span>${width >= 10 ? esc(shortLabel) : ""}</span></button>`;
+        return `<button class="day-segment ${tone(s.preset)} ${i === current ? "current" : ""}" data-action="inspect-period" data-index="${i}" style="width:${width}%" aria-label="${esc(label)}" aria-pressed="${selected === i}" title="${esc(label)}"><span>${width >= 10 ? esc(shortLabel) : ""}</span></button>`;
       }).join("")}${current >= 0 ? `<div class="time-cursor" style="left:${clock.minute / 14.4}%"><span style="transform:translateX(${clock.minute < 90 ? "0" : clock.minute > 1350 ? "-100%" : "-50%"})">${esc(clock.time)}</span></div>` : ""}</div>
       <div class="day-axis">${[0, 6, 12, 18, 24].map(h => `<span>${String(h).padStart(2, "0")}:00</span>`).join("")}</div>
       ${compact ? "" : `<div class="timeline-detail" role="status"><span>${esc(slot.time)} – ${esc(end)}</span><strong>${esc(this._presetLabel(slot.preset))}</strong></div>
-      <div class="legend">${[...new Set(slots.map(s => s.preset))].map(p => `<span><i class="${p.toLowerCase()}"></i>${esc(this._presetLabel(p))}</span>`).join("")}</div>
+      <div class="legend">${[...new Set(slots.map(s => s.preset))].map(p => `<span><i class="${tone(p)}"></i>${esc(this._presetLabel(p))}</span>`).join("")}</div>
       <details class="period-list"><summary>${this._hass?.language?.startsWith("it") ? "Elenco delle fasce" : "List of periods"}</summary>${this._periods(slots, current)}</details>`}
     </div>`;
   }
