@@ -9,11 +9,12 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .identity import stable_id
 from .bticino.thermostat import Thermostat
 from .bticino.models import ThermostatStatus
 
@@ -47,7 +48,7 @@ class BticinoSensorBase(SensorEntity):
         self._thermostat = thermostat
         self._entry = entry
         self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.data[CONF_HOST])},
+            "identifiers": {(DOMAIN, stable_id(entry))},
         }
 
     async def async_added_to_hass(self) -> None:
@@ -73,7 +74,7 @@ class BticinoTemperatureSensor(BticinoSensorBase):
 
     def __init__(self, thermostat: Thermostat, entry: ConfigEntry) -> None:
         super().__init__(thermostat, entry)
-        self._attr_unique_id = f"bticino_{entry.data[CONF_HOST]}_temperature"
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_temperature"
 
     @property
     def native_value(self) -> float | None:
@@ -90,7 +91,7 @@ class BticinoHumiditySensor(BticinoSensorBase):
 
     def __init__(self, thermostat: Thermostat, entry: ConfigEntry) -> None:
         super().__init__(thermostat, entry)
-        self._attr_unique_id = f"bticino_{entry.data[CONF_HOST]}_humidity"
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_humidity"
 
     @property
     def native_value(self) -> float | None:
@@ -106,7 +107,7 @@ class BticinoSetpointSensor(BticinoSensorBase):
 
     def __init__(self, thermostat: Thermostat, entry: ConfigEntry) -> None:
         super().__init__(thermostat, entry)
-        self._attr_unique_id = f"bticino_{entry.data[CONF_HOST]}_setpoint"
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_setpoint"
 
     @property
     def native_value(self) -> float | None:

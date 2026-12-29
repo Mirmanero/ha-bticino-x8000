@@ -1,9 +1,16 @@
-"""Offline test: removing the climate entity must not close the shared connection."""
+"""Offline tests: what the entities of one thermostat share.
+
+- removing the climate entity must not close the shared connection;
+- device and entities keep their identity when the thermostat changes address.
+"""
 import asyncio
+import importlib
 import pathlib
 import sys
 import types
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_resume_automatic import modules  # noqa: F401  (fixture)
@@ -29,3 +36,181 @@ def test_removing_climate_keeps_shared_connection(modules):
     if remove:
         asyncio.run(remove())
     t.disconnect.assert_not_called()
+
+
+# --- identity: the address can change, device and entities must not ---------
+
+def moved_entry(**extra):
+    """An entry created at .10 whose thermostat now answers at .20."""
+    return types.SimpleNamespace(
+        unique_id="192.168.1.10", entry_id="one", title="BTicino Thermostat (192.168.1.10)",
+        data={"host": "192.168.1.20", "port": 40000, "pin": "fake-test-pin"}, **extra)
+
+
+def load_platform(m, monkeypatch, name, stubs):
+    for module_name, attrs in stubs.items():
+        module = types.ModuleType(module_name)
+        module.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    return importlib.import_module(m.climate.__package__ + "." + name)
+
+
+def test_every_entity_is_registered_under_the_entry_id_not_the_current_host(modules, monkeypatch):
+    m = modules
+    const = sys.modules["homeassistant.const"]
+    monkeypatch.setattr(const, "PERCENTAGE", "%", raising=False)
+    sensor = load_platform(m, monkeypatch, "sensor", {"homeassistant.components.sensor": {
+        "SensorEntity": type("SensorEntity", (), {}),
+        "SensorDeviceClass": types.SimpleNamespace(TEMPERATURE="temperature", HUMIDITY="humidity"),
+        "SensorStateClass": types.SimpleNamespace(MEASUREMENT="measurement")}})
+    button = load_platform(m, monkeypatch, "button", {"homeassistant.components.button": {
+        "ButtonEntity": type("ButtonEntity", (), {})}})
+    entry, t, manager = moved_entry(), MagicMock(), MagicMock()
+    entities = [
+        m.climate.BticinoClimateEntity(t, entry),
+        m.select.BticinoFunctionSelect(t, entry), m.select.BticinoProgramSelect(manager, entry),
+        sensor.BticinoTemperatureSensor(t, entry), sensor.BticinoHumiditySensor(t, entry),
+        sensor.BticinoSetpointSensor(t, entry), button.BticinoRefreshProgramsButton(manager, entry)]
+    assert [e._attr_unique_id for e in entities] == [
+        "bticino_192.168.1.10", "bticino_192.168.1.10_function", "bticino_192.168.1.10_program",
+        "bticino_192.168.1.10_temperature", "bticino_192.168.1.10_humidity",
+        "bticino_192.168.1.10_setpoint", "bticino_192.168.1.10_refresh_programs"]
+    for e in entities:
+        assert e._attr_device_info["identifiers"] == {("bticino_thermostat", "192.168.1.10")}
+    # The name shown for the device follows the address in use.
+    assert entities[0]._attr_device_info["name"] == "BTicino Thermostat (192.168.1.20)"
+
+
+@pytest.mark.parametrize("entry", [
+    types.SimpleNamespace(data={"host": "192.168.1.10"}),
+    types.SimpleNamespace(unique_id=None, data={"host": "192.168.1.10"}),
+    types.SimpleNamespace(unique_id="192.168.1.10", data={"host": "192.168.1.10"})])
+def test_identity_is_unchanged_for_entries_that_never_moved(modules, entry):
+    entity = modules.climate.BticinoClimateEntity(MagicMock(), entry)
+    assert entity._attr_unique_id == "bticino_192.168.1.10"
+    assert entity._attr_device_info["identifiers"] == {("bticino_thermostat", "192.168.1.10")}
+
+
+class FlowAborted(Exception):
+    """Stands in for Home Assistant's AbortFlow."""
+
+
+def load_flow(m, monkeypatch, entries=(), context=None):
+    """Config flow on a stub base class that records what Home Assistant would do."""
+    class ConfigFlow:
+        def __init_subclass__(cls, domain=None, **kwargs):
+            super().__init_subclass__(**kwargs)
+
+        def _async_current_entries(self):
+            return list(entries)
+
+        def _async_abort_entries_match(self, match):
+            for entry in entries:
+                if all(entry.data.get(key) == value for key, value in match.items()):
+                    raise FlowAborted("already_configured")
+
+        async def async_set_unique_id(self, unique_id):
+            self.unique_id = unique_id
+
+        def async_create_entry(self, title, data):
+            return {"type": "create_entry", "title": title, "data": data,
+                    "unique_id": self.unique_id}
+
+        def async_show_form(self, **kwargs):
+            return {"type": "form", **kwargs}
+
+        def async_update_reload_and_abort(self, entry, *, title, data, reason):
+            entry.title, entry.data = title, data
+            return {"type": "abort", "reason": reason}
+
+    config_entries = sys.modules["homeassistant.config_entries"]
+    monkeypatch.setattr(config_entries, "ConfigFlow", ConfigFlow, raising=False)
+    monkeypatch.setattr(config_entries, "ConfigFlowResult", dict, raising=False)
+    monkeypatch.setattr(config_entries, "SOURCE_IMPORT", "import", raising=False)
+    monkeypatch.setattr(sys.modules["homeassistant.const"], "CONF_PORT", "port", raising=False)
+    module = importlib.import_module(m.climate.__package__ + ".config_flow")
+    module._test_connection = AsyncMock()
+    flow = module.BticinoThermostatConfigFlow()
+    flow.context = context or {}
+    flow.hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(
+        async_get_entry=lambda entry_id: next(e for e in entries if e.entry_id == entry_id)))
+    return module, flow
+
+
+def reconfigure(m, monkeypatch, entry):
+    return load_flow(m, monkeypatch, [entry], {"entry_id": entry.entry_id})
+
+
+def test_reconfigure_form_starts_from_the_current_address_and_pin(modules, monkeypatch):
+    module, flow = reconfigure(modules, monkeypatch, moved_entry())
+    form = asyncio.run(flow.async_step_reconfigure())
+    assert form["step_id"] == "reconfigure" and form["errors"] == {}
+    assert form["data_schema"]({}) == {"host": "192.168.1.20", "pin": "fake-test-pin"}
+    module._test_connection.assert_not_called()
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("BTicino Thermostat (192.168.1.10)", "BTicino Thermostat (192.168.1.30)"),
+    ("Soggiorno", "Soggiorno")])
+def test_reconfigure_moves_the_entry_and_keeps_its_identity(modules, monkeypatch, title, expected):
+    entry = types.SimpleNamespace(unique_id="192.168.1.10", entry_id="one", title=title,
+                                  data={"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin"})
+    module, flow = reconfigure(modules, monkeypatch, entry)
+    result = asyncio.run(flow.async_step_reconfigure({"host": " 192.168.1.30 ", "pin": "fake-test-pin"}))
+    assert result == {"type": "abort", "reason": "reconfigure_successful"}
+    module._test_connection.assert_awaited_once_with("192.168.1.30", 40000, "fake-test-pin")
+    assert entry.data == {"host": "192.168.1.30", "port": 40000, "pin": "fake-test-pin"}
+    assert entry.title == expected
+    assert entry.unique_id == "192.168.1.10"
+    assert modules.climate.BticinoClimateEntity(MagicMock(), entry)._attr_unique_id == "bticino_192.168.1.10"
+
+
+def test_reconfigure_without_changes_does_not_open_a_second_session(modules, monkeypatch):
+    entry = moved_entry()
+    module, flow = reconfigure(modules, monkeypatch, entry)
+    result = asyncio.run(flow.async_step_reconfigure({"host": "192.168.1.20", "pin": "fake-test-pin"}))
+    assert result["reason"] == "reconfigure_successful"
+    module._test_connection.assert_not_called()
+
+
+@pytest.mark.parametrize("failure,error", [
+    ("AuthenticationError", "invalid_auth"), ("BticinoConnectionError", "cannot_connect"),
+    ("OSError", "cannot_connect"), ("ValueError", "unknown")])
+def test_reconfigure_keeps_the_entry_untouched_when_the_new_address_fails(modules, monkeypatch, failure, error):
+    entry = moved_entry()
+    module, flow = reconfigure(modules, monkeypatch, entry)
+    module._test_connection.side_effect = {
+        "AuthenticationError": module.AuthenticationError,
+        "BticinoConnectionError": module.BticinoConnectionError,
+        "OSError": OSError, "ValueError": ValueError}[failure]
+    form = asyncio.run(flow.async_step_reconfigure({"host": "192.168.1.99", "pin": "other-test-pin"}))
+    assert form["errors"] == {"base": error}
+    # The form comes back with what was typed, the entry is as it was.
+    assert form["data_schema"]({}) == {"host": "192.168.1.99", "pin": "other-test-pin"}
+    assert entry.data == {"host": "192.168.1.20", "port": 40000, "pin": "fake-test-pin"}
+    assert entry.title == "BTicino Thermostat (192.168.1.10)"
+
+
+def test_new_thermostat_still_gets_its_address_as_id(modules, monkeypatch):
+    _, flow = load_flow(modules, monkeypatch)
+    result = asyncio.run(flow.async_step_manual({"host": "192.168.1.10", "pin": "fake-test-pin"}))
+    assert result["type"] == "create_entry" and result["unique_id"] == "192.168.1.10"
+
+
+def test_address_in_use_is_still_refused(modules, monkeypatch):
+    _, flow = load_flow(modules, monkeypatch, [moved_entry()])
+    with pytest.raises(FlowAborted, match="already_configured"):
+        asyncio.run(flow.async_step_manual({"host": "192.168.1.20", "pin": "fake-test-pin"}))
+    with pytest.raises(FlowAborted, match="already_configured"):
+        asyncio.run(flow.async_step_import({"host": "192.168.1.20", "port": 40000, "pin": "fake-test-pin"}))
+
+
+def test_thermostat_added_at_an_address_left_by_a_moved_entry_gets_its_own_id(modules, monkeypatch):
+    # The moved entry now lives at .20 but still owns the id of .10.
+    entries = [moved_entry()]
+    _, flow = load_flow(modules, monkeypatch, entries)
+    first = asyncio.run(flow.async_step_manual({"host": "192.168.1.10", "pin": "fake-test-pin"}))
+    assert first["type"] == "create_entry" and first["unique_id"] == "192.168.1.10_2"
+    entries.append(types.SimpleNamespace(unique_id="192.168.1.10_2", data={"host": "192.168.1.40"}))
+    second = asyncio.run(flow.async_step_import({"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin"}))
+    assert second["unique_id"] == "192.168.1.10_3"
