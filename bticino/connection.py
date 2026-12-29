@@ -131,7 +131,25 @@ class XOpenConnection:
 
         self._buffer = ""
         self._authenticated = False
-        await self._authenticate()
+        try:
+            await self._authenticate()
+        except BaseException:
+            # The caller only sees the error, so nobody else would close this
+            # socket: it would stay open until garbage collection, holding a
+            # session on the thermostat while the next attempt is made.
+            await self._close_socket()
+            raise
+
+    async def _close_socket(self) -> None:
+        """Close the TCP connection, if any, without touching the tasks."""
+        writer, self._writer, self._reader = self._writer, None, None
+        if writer is None:
+            return
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except OSError:
+            pass
 
     async def disconnect(self) -> None:
         """Close connection and stop background tasks."""

@@ -138,3 +138,55 @@ def test_reconnect_after_keepalive_failures_keeps_one_task_of_each_kind(modules,
         assert background_tasks(conn) == {"reader": 0, "keepalive": 0}
 
     asyncio.run(scenario())
+
+
+NACK = ('<OWNMsg Profile="V3"><Payload><Service TYPE="RSP" /><SeqID ID="0" Progress="0" />'
+        '<Address></Address><ActionID>NackMsg</ActionID><ParamList /></Payload></OWNMsg>')
+
+
+def failing_session(m, monkeypatch, replies):
+    """A session that is accepted at TCP level but never authenticates."""
+    monkeypatch.setattr(m.connection, "AUTH_TIMEOUT", 0.05)
+    link = FakeLink()
+    link.mute = True
+    for reply in replies:
+        link.incoming.put_nowait(reply)
+
+    async def fake_open_connection(_host, _port):
+        return link, link
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open_connection)
+    return m.connection.XOpenConnection("offline.invalid", password="0"), link
+
+
+def assert_connect_fails_and_closes(m, monkeypatch, replies, error):
+    async def scenario():
+        conn, link = failing_session(m, monkeypatch, replies)
+        try:
+            await conn.connect()
+        except error:
+            pass
+        else:
+            raise AssertionError("connect() should have failed")
+        assert link.closed
+        assert conn._writer is None and conn._reader is None
+        assert not conn.connected
+        assert background_tasks(conn) == {"reader": 0, "keepalive": 0}
+
+    asyncio.run(scenario())
+
+
+def test_rejected_handshake_closes_the_socket(modules, monkeypatch):
+    assert_connect_fails_and_closes(
+        modules, monkeypatch, [b"*#*1##", NACK.encode()],
+        modules.connection.AuthenticationError)
+
+
+def test_silent_peer_closes_the_socket(modules, monkeypatch):
+    assert_connect_fails_and_closes(
+        modules, monkeypatch, [], modules.connection.ConnectionError)
+
+
+def test_peer_hanging_up_during_handshake_closes_the_socket(modules, monkeypatch):
+    assert_connect_fails_and_closes(
+        modules, monkeypatch, [b"*#*1##", b""], modules.connection.ConnectionError)
