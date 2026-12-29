@@ -32,6 +32,7 @@ CONNECT_TIMEOUT = 6.0
 AUTH_TIMEOUT = 10.0
 RECV_BUFFER = 10000
 KEEPALIVE_INTERVAL = 10.0
+KEEPALIVE_TIMEOUT = 5.0
 KEEPALIVE_MAX_FAILURES = 2
 RECONNECT_BASE_DELAY = 2.0
 RECONNECT_MAX_DELAY = 60.0
@@ -81,6 +82,7 @@ class XOpenConnection:
         self._auto_reconnect = True
         self._reconnecting = False
         self._closing = False
+        self._handling_disconnect = False
 
     @property
     def connected(self) -> bool:
@@ -417,7 +419,7 @@ class XOpenConnection:
                     continue
                 try:
                     resp = await self.send_command(
-                        protocol.build_keep_alive(), timeout=5.0)
+                        protocol.build_keep_alive(), timeout=KEEPALIVE_TIMEOUT)
                     if resp.action_id == "NackMsg":
                         failures += 1
                         logger.warning("Keep-alive NACK (%d/%d)",
@@ -441,7 +443,46 @@ class XOpenConnection:
                 await self._handle_disconnect()
 
     async def _handle_disconnect(self) -> None:
-        """Handle unexpected disconnection: notify callbacks, attempt reconnect."""
+        """Handle an unexpected disconnection exactly once.
+
+        Runs inside the background task that noticed it (reader or keep-alive)
+        and stops the other one first: _reconnect() starts a fresh pair, so a
+        task left running here would be duplicated on every reconnection.
+        """
+        if self._handling_disconnect:
+            # The other background task is already handling it: it cancelled
+            # this one, whose `finally` clause led here.
+            return
+        self._handling_disconnect = True
+        try:
+            self._authenticated = False
+            await self._cancel_other_background_task()
+            await self._notify_and_reconnect()
+        finally:
+            self._handling_disconnect = False
+
+    async def _cancel_other_background_task(self) -> None:
+        """Cancel the reader or keep-alive task that is not the caller."""
+        current = asyncio.current_task()
+        for attr in ("_keepalive_task", "_reader_task"):
+            task = getattr(self, attr)
+            if task is None or task is current:
+                continue
+            setattr(self, attr, None)
+            if task.done():
+                continue
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                # Propagate only if it is this task that is being cancelled.
+                if current is not None and current.cancelling():
+                    raise
+            except Exception:
+                logger.exception("Background task failed while stopping")
+
+    async def _notify_and_reconnect(self) -> None:
+        """Fail pending commands, notify callbacks, attempt reconnect."""
         self._authenticated = False
 
         # Fail pending futures
