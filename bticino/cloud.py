@@ -102,7 +102,7 @@ def login(username: str, password: str) -> str:
             if not token:
                 raise CloudApiError(
                     f"Login OK (HTTP {resp.status}) but no auth_token in headers")
-            logger.info("Cloud login OK, token: %s...", token[:20])
+            logger.info("Cloud login OK")
             return token
     except urllib.error.HTTPError as e:
         body_text = e.read().decode("utf-8", errors="replace")
@@ -281,4 +281,4 @@ def save_to_config(config_path: str, psw_open: str,
     with open(config_path, "w") as f:
         cfg.write(f)
 
-    logger.info("Config saved to %s (password=%s)", config_path, psw_open)
+    logger.info("Config saved to %s", config_path)

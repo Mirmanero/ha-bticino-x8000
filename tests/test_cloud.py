@@ -6,6 +6,7 @@ also contains a top-level select.py which would otherwise shadow the
 stdlib `select` module during collection.
 """
 import importlib.util
+import logging
 import pathlib
 import ssl
 
@@ -193,3 +194,19 @@ def test_get_plants_verifies_the_server_and_has_a_timeout(monkeypatch):
     assert calls[0]["context"].check_hostname is True
     assert calls[0]["timeout"] == cloud.REQUEST_TIMEOUT
 
+def test_login_does_not_log_the_token(monkeypatch, caplog):
+    _capture_urlopen(monkeypatch, _FakeResponse(headers={"auth_token": "token-value"}))
+
+    with caplog.at_level(logging.DEBUG):
+        cloud.login("user@example.invalid", "account-password")
+
+    assert "token-value" not in caplog.text
+    assert "account-password" not in caplog.text
+
+
+def test_save_to_config_does_not_log_the_local_password(tmp_path, caplog):
+    with caplog.at_level(logging.DEBUG):
+        cloud.save_to_config(str(tmp_path / "config.ini"), "local-pin-value")
+
+    assert "local-pin-value" not in caplog.text
+    assert "local-pin-value" in (tmp_path / "config.ini").read_text()
