@@ -6,7 +6,9 @@ also contains a top-level select.py which would otherwise shadow the
 stdlib `select` module during collection.
 """
 import importlib.util
+import logging
 import pathlib
+import ssl
 
 import pytest
 
@@ -134,3 +136,77 @@ def test_legacy_shape_without_gateway_list_falls_back_to_recursive_search():
 @pytest.mark.parametrize("data", [None, []])
 def test_empty_input_returns_empty_list(data):
     assert extract_plants_info(data) == []
+
+
+class _FakeResponse:
+    """Stands in for the object returned by urllib.request.urlopen."""
+
+    status = 200
+
+    def __init__(self, headers=None, body=b"[]"):
+        self.headers = headers or {}
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def _capture_urlopen(monkeypatch, response):
+    calls = []
+
+    def fake_urlopen(request, **kwargs):
+        calls.append(kwargs)
+        return response
+
+    monkeypatch.setattr(cloud.urllib.request, "urlopen", fake_urlopen)
+    return calls
+
+
+def test_ssl_context_verifies_certificate_and_host_name():
+    context = cloud._ssl_ctx()
+
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_login_verifies_the_server_and_has_a_timeout(monkeypatch):
+    calls = _capture_urlopen(monkeypatch, _FakeResponse(headers={"auth_token": "token-value"}))
+
+    assert cloud.login("user@example.invalid", "account-password") == "token-value"
+
+    assert calls[0]["context"].verify_mode == ssl.CERT_REQUIRED
+    assert calls[0]["context"].check_hostname is True
+    assert calls[0]["timeout"] == cloud.REQUEST_TIMEOUT
+
+
+def test_get_plants_verifies_the_server_and_has_a_timeout(monkeypatch):
+    calls = _capture_urlopen(monkeypatch, _FakeResponse(body=b'[{"PlantId": "P1"}]'))
+
+    assert cloud.get_plants("token-value") == [{"PlantId": "P1"}]
+
+    assert calls[0]["context"].verify_mode == ssl.CERT_REQUIRED
+    assert calls[0]["context"].check_hostname is True
+    assert calls[0]["timeout"] == cloud.REQUEST_TIMEOUT
+
+def test_login_does_not_log_the_token(monkeypatch, caplog):
+    _capture_urlopen(monkeypatch, _FakeResponse(headers={"auth_token": "token-value"}))
+
+    with caplog.at_level(logging.DEBUG):
+        cloud.login("user@example.invalid", "account-password")
+
+    assert "token-value" not in caplog.text
+    assert "account-password" not in caplog.text
+
+
+def test_save_to_config_does_not_log_the_local_password(tmp_path, caplog):
+    with caplog.at_level(logging.DEBUG):
+        cloud.save_to_config(str(tmp_path / "config.ini"), "local-pin-value")
+
+    assert "local-pin-value" not in caplog.text
+    assert "local-pin-value" in (tmp_path / "config.ini").read_text()

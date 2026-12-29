@@ -28,6 +28,9 @@ PRJ_NAME = "CRO"
 BRAND = "Bticino"
 APP_VERSION = "legacy-1.3.10"
 
+# Seconds. Without it a stalled server blocks the caller's thread forever.
+REQUEST_TIMEOUT = 30.0
+
 
 @dataclass
 class PlantInfo:
@@ -51,11 +54,12 @@ class CloudApiError(Exception):
 
 
 def _ssl_ctx() -> ssl.SSLContext:
-    """SSL context with verification disabled (same as the app)."""
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    return ctx
+    """SSL context that verifies the server's certificate and host name.
+
+    The official app skips this check, but the endpoint presents a valid and
+    complete certificate chain, and the request carries the account password.
+    """
+    return ssl.create_default_context()
 
 
 def login(username: str, password: str) -> str:
@@ -70,6 +74,8 @@ def login(username: str, password: str) -> str:
 
     Raises:
         CloudApiError: on login failure
+        urllib.error.URLError, TimeoutError: if the server cannot be reached
+            or verified in time
     """
     body = json.dumps({
         "username": username,
@@ -90,12 +96,13 @@ def login(username: str, password: str) -> str:
     )
 
     try:
-        with urllib.request.urlopen(req, context=_ssl_ctx()) as resp:
+        with urllib.request.urlopen(req, context=_ssl_ctx(),
+                                    timeout=REQUEST_TIMEOUT) as resp:
             token = resp.headers.get("auth_token", "")
             if not token:
                 raise CloudApiError(
                     f"Login OK (HTTP {resp.status}) but no auth_token in headers")
-            logger.info("Cloud login OK, token: %s...", token[:20])
+            logger.info("Cloud login OK")
             return token
     except urllib.error.HTTPError as e:
         body_text = e.read().decode("utf-8", errors="replace")
@@ -113,6 +120,8 @@ def get_plants(token: str) -> list[dict]:
 
     Raises:
         CloudApiError: on API failure
+        urllib.error.URLError, TimeoutError: if the server cannot be reached
+            or verified in time
     """
     req = urllib.request.Request(
         PLANTS_URL,
@@ -125,7 +134,8 @@ def get_plants(token: str) -> list[dict]:
     )
 
     try:
-        with urllib.request.urlopen(req, context=_ssl_ctx()) as resp:
+        with urllib.request.urlopen(req, context=_ssl_ctx(),
+                                    timeout=REQUEST_TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             logger.info("Fetched %d plant(s) from cloud", len(data) if data else 0)
             return data
@@ -271,4 +281,4 @@ def save_to_config(config_path: str, psw_open: str,
     with open(config_path, "w") as f:
         cfg.write(f)
 
-    logger.info("Config saved to %s (password=%s)", config_path, psw_open)
+    logger.info("Config saved to %s", config_path)
