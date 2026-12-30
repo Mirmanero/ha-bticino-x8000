@@ -155,6 +155,32 @@ class Thermostat:
                 and status.program_number > 0):
             self._automatic_programs[status.function] = status.program_number
 
+    async def _manual_setpoint(self, function: str) -> float:
+        """Return the temperature MANUAL starts from when none is given.
+
+        The current setpoint is kept if it is one the user can want for
+        `function`. While off or in protection the device reports the
+        protection temperature, and it answers MANUAL at that temperature by
+        staying in protection; a setpoint of the other function is just as
+        meaningless. The device's own day temperature is used instead.
+        """
+        status = await self.get_status()
+        current = None
+        if status.function == function and status.mode not in ("OFF", "PROTECTION"):
+            current = status.setpoint
+        try:
+            presets = await self.read_temperature_presets(allow_unverified=True)
+        except (RuntimeError, ValueError) as err:
+            if current is not None:
+                return current
+            raise RuntimeError(
+                "The day temperature could not be read from the thermostat. "
+                "Set a temperature to start manual mode.") from err
+        day, protection = (presets[function.lower()][key] for key in ("DAY", "PROTECTION"))
+        if presets["temperature_format"] == "FAHRENHEIT":  # commands are in Celsius
+            day, protection = (round((value - 32) / 1.8, 1) for value in (day, protection))
+        return day if current is None or current == protection else current
+
     async def set_mode(self, mode: str, setpoint: Optional[float] = None,
                        function: str = "HEATING",
                        program_number: Optional[int] = None,
@@ -162,9 +188,12 @@ class Thermostat:
         """Change thermostat mode. Returns True on ACK, False on NACK.
 
         For BOOST mode, boost_minutes (30, 60, or 90) is required.
+        For MANUAL mode without a setpoint, a meaningful one is chosen.
         """
         if not self._conn or not self._conn.authenticated:
             raise RuntimeError("Not connected. Call connect() first.")
+        if mode == "MANUAL" and setpoint is None:
+            setpoint = await self._manual_setpoint(function)
         if mode == "AUTOMATIC" and program_number is None:
             # Refresh first: the app may have selected a different schedule.
             # Never infer the active schedule from the first item in a list.

@@ -63,7 +63,6 @@ class BticinoClimateEntity(ClimateEntity):
     _attr_target_temperature_step = 0.5
     _attr_min_temp = 7.0
     _attr_max_temp = 40.0
-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.AUTO, HVACMode.HEAT]
     _attr_preset_modes = [
         PRESET_NONE, PRESET_BOOST_30, PRESET_BOOST_60, PRESET_BOOST_90,
         PRESET_PROTECTION,
@@ -106,6 +105,20 @@ class BticinoClimateEntity(ClimateEntity):
         """Return the target temperature."""
         return self._thermostat.status.setpoint
 
+    def _manual_hvac_mode(self) -> HVACMode:
+        """HVAC mode that stands for manual control in the current function."""
+        if self._thermostat.status.function == "COOLING":
+            return HVACMode.COOL
+        return HVACMode.HEAT
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        """Offer cool instead of heat while the thermostat is set to cooling.
+
+        The function itself is changed with the function select entity.
+        """
+        return [HVACMode.OFF, HVACMode.AUTO, self._manual_hvac_mode()]
+
     @property
     def hvac_mode(self) -> HVACMode:
         """Return the current HVAC mode."""
@@ -114,8 +127,8 @@ class BticinoClimateEntity(ClimateEntity):
             return HVACMode.OFF
         if mode == "AUTOMATIC":
             return HVACMode.AUTO
-        # MANUAL and BOOST → HEAT (means "actively controlled")
-        return HVACMode.HEAT
+        # MANUAL and BOOST → HEAT or COOL (means "actively controlled")
+        return self._manual_hvac_mode()
 
     @property
     def hvac_action(self) -> HVACAction:
@@ -197,11 +210,10 @@ class BticinoClimateEntity(ClimateEntity):
                 mode="AUTOMATIC",
                 function=self._current_function(),
             )
-        elif hvac_mode == HVACMode.HEAT:
+        elif hvac_mode in (HVACMode.HEAT, HVACMode.COOL):
             await self._async_set_mode(
                 mode="MANUAL",
                 function=self._current_function(),
-                setpoint=self._thermostat.status.setpoint,
             )
 
     async def async_set_temperature(self, **kwargs: Any) -> None:

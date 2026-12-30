@@ -39,6 +39,7 @@ def modules(monkeypatch):
         OFF = "off"
         AUTO = "auto"
         HEAT = "heat"
+        COOL = "cool"
 
     class Features(IntFlag):
         TARGET_TEMPERATURE = 1
@@ -214,6 +215,35 @@ def test_climate_preserves_function_and_surfaces_rejection(modules, command):
     assert t.status.mode == "PROTECTION"
 
 
+@pytest.mark.parametrize("function,mode,expected", [
+    ("HEATING", "MANUAL", "heat"), ("HEATING", "BOOST", "heat"), (None, "MANUAL", "heat"),
+    ("COOLING", "MANUAL", "cool"), ("COOLING", "BOOST", "cool"),
+    ("COOLING", "AUTOMATIC", "auto"), ("COOLING", "OFF", "off"), ("COOLING", "PROTECTION", "off")])
+def test_manual_control_is_reported_as_heat_or_cool_by_function(modules, function, mode, expected):
+    m = modules
+    e, t = entity(m)
+    t.status.function, t.status.mode = function, mode
+    assert e.hvac_mode == m.Modes(expected)
+
+
+@pytest.mark.parametrize("function,manual", [("HEATING", "heat"), (None, "heat"), ("COOLING", "cool")])
+def test_offered_modes_follow_the_current_function(modules, function, manual):
+    m = modules
+    e, t = entity(m)
+    t.status.function = function
+    assert e.hvac_modes == [m.Modes.OFF, m.Modes.AUTO, m.Modes(manual)]
+
+
+@pytest.mark.parametrize("function", ["HEATING", "COOLING"])
+@pytest.mark.parametrize("requested", ["heat", "cool"])
+def test_heat_and_cool_both_mean_manual_and_never_change_function(modules, function, requested):
+    m = modules
+    e, t = entity(m)
+    t.status.function, t.status.setpoint = function, 21.5
+    asyncio.run(e.async_set_hvac_mode(m.Modes(requested)))
+    t.set_mode.assert_awaited_once_with(mode="MANUAL", function=function)
+
+
 def test_missing_schedule_error_is_visible_in_ha(modules):
     m = modules
     e, t = entity(m)
@@ -262,6 +292,76 @@ def test_boost_preset_prefers_reported_boost_time(modules, raw, preset):
     t = setup_thermostat(m, dict(mode="BOOST", function="HEATING", boostTime=raw))
     e = m.climate.BticinoClimateEntity(t, types.SimpleNamespace(data={"host": "x"}))
     assert e.preset_mode == preset
+
+
+PRESETS = {"temperature_format": "CELSIUS",
+           "heating": {"DAY": 18.0, "NIGHT": 16.0, "AWAY": 14.0, "PROTECTION": 11.0},
+           "cooling": {"DAY": 24.0, "NIGHT": 26.0, "AWAY": 28.0, "PROTECTION": 35.0}}
+
+
+def manual_setpoint(m, state, function, presets=PRESETS):
+    """Send MANUAL without a setpoint; return the one that reached the device."""
+    t = setup_thermostat(m, state, [response(m, "device_state", **state), response(m)])
+    t.read_temperature_presets = AsyncMock(
+        side_effect=presets if isinstance(presets, Exception) else None, return_value=presets)
+    assert asyncio.run(t.set_mode("MANUAL", function=function)) is True
+    sent = m.protocol.parse_message(t._conn.send_command.call_args.args[0])
+    assert sent.params["mode"] == "MANUAL" and sent.params["function"] == function
+    return float(sent.params["setpoint"])
+
+
+@pytest.mark.parametrize("mode", ["OFF", "PROTECTION"])
+@pytest.mark.parametrize("function,protection,day", [("HEATING", "11.0", 18.0), ("COOLING", "35.0", 24.0)])
+def test_manual_from_off_starts_at_the_day_temperature(modules, mode, function, protection, day):
+    # An X8000 answers MANUAL at the protection temperature by going to PROTECTION.
+    state = dict(mode=mode, function=function, setpoint=protection)
+    assert manual_setpoint(modules, state, function) == day
+
+
+@pytest.mark.parametrize("mode", ["AUTOMATIC", "MANUAL", "BOOST"])
+def test_manual_keeps_a_setpoint_that_is_in_use(modules, mode):
+    state = dict(mode=mode, function="HEATING", setpoint="20.5")
+    assert manual_setpoint(modules, state, "HEATING") == 20.5
+    assert manual_setpoint(modules, state, "HEATING", RuntimeError("no reply")) == 20.5
+
+
+def test_manual_during_a_protection_slot_starts_at_the_day_temperature(modules):
+    state = dict(mode="AUTOMATIC", function="HEATING", setpoint="11.0")
+    assert manual_setpoint(modules, state, "HEATING") == 18.0
+
+
+@pytest.mark.parametrize("current,new,day", [("HEATING", "COOLING", 24.0), ("COOLING", "HEATING", 18.0)])
+def test_switching_function_in_manual_does_not_carry_the_temperature_over(modules, current, new, day):
+    state = dict(mode="MANUAL", function=current, setpoint="19.0")
+    assert manual_setpoint(modules, state, new) == day
+
+
+def test_day_temperature_is_converted_for_a_fahrenheit_thermostat(modules):
+    presets = {"temperature_format": "FAHRENHEIT",
+               "heating": {"DAY": 68.0, "NIGHT": 60.0, "AWAY": 57.0, "PROTECTION": 45.0}}
+    state = dict(mode="OFF", function="HEATING", setpoint="7.2")
+    assert manual_setpoint(modules, state, "HEATING", presets) == 20.0
+
+
+@pytest.mark.parametrize("error", [RuntimeError("no reply"), ValueError("bad file")])
+def test_manual_from_off_is_not_sent_without_a_temperature(modules, error):
+    m = modules
+    state = dict(mode="OFF", function="HEATING", setpoint="11.0")
+    t = setup_thermostat(m, state, [response(m, "device_state", **state)])
+    t.read_temperature_presets = AsyncMock(side_effect=error)
+    with pytest.raises(RuntimeError, match="Set a temperature"):
+        asyncio.run(t.set_mode("MANUAL"))
+    assert t._conn.send_command.call_count == 1  # only the status was read
+
+
+def test_entities_leave_the_manual_temperature_to_the_thermostat(modules):
+    m = modules
+    e, t = entity(m)
+    asyncio.run(e.async_set_hvac_mode(m.Modes.HEAT))
+    assert t.set_mode.call_args.kwargs == dict(mode="MANUAL", function="COOLING")
+    t.status.mode = "MANUAL"
+    asyncio.run(m.select.BticinoFunctionSelect(t, e._entry).async_select_option("heating"))
+    assert t.set_mode.call_args.kwargs == dict(mode="MANUAL", function="HEATING")
 
 
 def test_function_switch_keeps_boost_duration(modules):
