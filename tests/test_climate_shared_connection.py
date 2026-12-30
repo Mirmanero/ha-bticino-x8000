@@ -127,6 +127,8 @@ def load_flow(m, monkeypatch, entries=(), context=None):
     monkeypatch.setattr(config_entries, "ConfigFlow", ConfigFlow, raising=False)
     monkeypatch.setattr(config_entries, "ConfigFlowResult", dict, raising=False)
     monkeypatch.setattr(config_entries, "SOURCE_IMPORT", "import", raising=False)
+    monkeypatch.setattr(config_entries, "SOURCE_INTEGRATION_DISCOVERY",
+                        "integration_discovery", raising=False)
     monkeypatch.setattr(sys.modules["homeassistant.const"], "CONF_PORT", "port", raising=False)
     module = importlib.import_module(m.climate.__package__ + ".config_flow")
     module._test_connection = AsyncMock()
@@ -214,6 +216,84 @@ def test_thermostat_added_at_an_address_left_by_a_moved_entry_gets_its_own_id(mo
     entries.append(types.SimpleNamespace(unique_id="192.168.1.10_2", data={"host": "192.168.1.40"}))
     second = asyncio.run(flow.async_step_import({"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin"}))
     assert second["unique_id"] == "192.168.1.10_3"
+
+
+# --- cloud setup: every thermostat after the first is confirmed on its own ----
+
+def discovered(m, monkeypatch, data, entries=()):
+    _, flow = load_flow(m, monkeypatch, entries)
+    return flow, asyncio.run(flow.async_step_integration_discovery(dict(data)))
+
+
+SALA = {"host": "192.168.1.11", "port": 40000, "pin": "fake-test-pin", "name": "Sala"}
+
+
+def test_thermostats_after_the_first_are_handed_over_as_discoveries(modules, monkeypatch):
+    _, flow = load_flow(modules, monkeypatch)
+    flow.hass.async_create_task = MagicMock()
+    flow.hass.config_entries.flow = types.SimpleNamespace(
+        async_init=MagicMock(side_effect=lambda domain, context, data: (context, data)))
+    flow._cloud_results = [
+        (flow_plant(modules, name), host)
+        for name, host in (("Cucina", "192.168.1.10"), ("Sala", "192.168.1.11"), ("Studio", "192.168.1.12"))]
+    first = asyncio.run(flow._async_create_bulk_entries())
+    assert first["type"] == "create_entry" and first["title"] == "Cucina"
+    handed = [call.args[0] for call in flow.hass.async_create_task.call_args_list]
+    assert [context for context, _ in handed] == [{"source": "integration_discovery"}] * 2
+    assert [data["name"] for _, data in handed] == ["Sala", "Studio"]
+    assert handed[0][1] == SALA
+
+
+def flow_plant(m, name):
+    module = importlib.import_module(m.climate.__package__ + ".config_flow")
+    return module.PlantInfo(plant_id="P1", plant_name="Casa", description=name, psw_open="fake-test-pin")
+
+
+def test_discovered_thermostat_waits_for_confirmation_under_its_name(modules, monkeypatch):
+    flow, shown = discovered(modules, monkeypatch, SALA)
+    assert shown["type"] == "form" and shown["step_id"] == "discovery_confirm"
+    assert shown["description_placeholders"] == {"name": "Sala", "host": "192.168.1.11"}
+    assert flow.context["title_placeholders"] == {"name": "Sala"}  # the card's title
+    assert flow.unique_id == "192.168.1.11"  # a second discovery of it is refused by Home Assistant
+
+
+def test_confirming_creates_the_entry_so_home_assistant_asks_for_its_area(modules, monkeypatch):
+    flow, _ = discovered(modules, monkeypatch, SALA)
+    result = asyncio.run(flow.async_step_discovery_confirm({}))
+    assert result == {"type": "create_entry", "title": "Sala", "data": SALA, "unique_id": "192.168.1.11"}
+
+
+def test_discovered_thermostat_without_a_name_shows_its_address(modules, monkeypatch):
+    data = {key: value for key, value in SALA.items() if key != "name"}
+    flow, shown = discovered(modules, monkeypatch, data)
+    assert shown["description_placeholders"]["name"] == "BTicino Thermostat (192.168.1.11)"
+    assert asyncio.run(flow.async_step_discovery_confirm({}))["title"] == "BTicino Thermostat (192.168.1.11)"
+
+
+CONFIGURED_SALA = types.SimpleNamespace(unique_id="192.168.1.11", data={"host": "192.168.1.11"})
+
+
+def test_discovery_of_a_configured_address_is_dropped(modules, monkeypatch):
+    with pytest.raises(FlowAborted, match="already_configured"):
+        discovered(modules, monkeypatch, SALA, [CONFIGURED_SALA])
+
+
+def test_confirmation_is_refused_if_the_address_was_configured_meanwhile(modules, monkeypatch):
+    entries = []
+    flow, _ = discovered(modules, monkeypatch, SALA, entries)
+    entries.append(CONFIGURED_SALA)  # added by other means while the card was waiting
+    with pytest.raises(FlowAborted, match="already_configured"):
+        asyncio.run(flow.async_step_discovery_confirm({}))
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json", "translations/it.json"])
+def test_texts_exist_for_the_confirmation_step(name):
+    import json
+    config = json.loads((pathlib.Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8"))["config"]
+    assert config["flow_title"] == "{name}"
+    assert "{name}" in config["step"]["discovery_confirm"]["description"]
+    assert "{host}" in config["step"]["discovery_confirm"]["description"]
+    assert config["abort"]["already_in_progress"]
 
 
 # --- thermostats set up from the cloud keep the name they have there ---------

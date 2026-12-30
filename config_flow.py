@@ -7,7 +7,11 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT
 
 from .const import CONF_NAME, CONF_PIN, DEFAULT_PORT, DOMAIN
@@ -49,6 +53,9 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
         self._cloud_gateways: list[PlantInfo] = []
         self._cloud_index: int = 0
         self._cloud_results: list[tuple[PlantInfo, str]] = []
+
+        # A thermostat validated during cloud setup, waiting to be confirmed.
+        self._discovered: dict[str, Any] = {}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -361,10 +368,10 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_create_bulk_entries(self) -> ConfigFlowResult:
         """Create a config entry for every gateway that was tested successfully.
 
-        One entry finishes this flow normally; the rest are created
-        silently via SOURCE_IMPORT flows scheduled in the background,
-        since their connection was already validated above and they
-        don't need any further user interaction.
+        One entry finishes this flow normally. Each of the others is handed
+        to a flow of its own, which Home Assistant lists among the discovered
+        devices: its connection was already validated above, so it only has
+        to be confirmed, and Home Assistant then asks for its area too.
         """
         if not self._cloud_results:
             return self.async_abort(reason="no_devices_added")
@@ -385,7 +392,7 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass.async_create_task(
                 self.hass.config_entries.flow.async_init(
                     DOMAIN,
-                    context={"source": SOURCE_IMPORT},
+                    context={"source": SOURCE_INTEGRATION_DISCOVERY},
                     data=self._gateway_entry_data(gateway, host),
                 )
             )
@@ -413,6 +420,42 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
         if name:
             data[CONF_NAME] = name
         return data
+
+    async def async_step_integration_discovery(
+        self, discovery_info: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """A thermostat validated during cloud setup, waiting to be confirmed.
+
+        Home Assistant asks which area a device belongs to only at the end of
+        the flow the user is looking at. Every thermostat after the first
+        therefore gets a flow of its own, shown among the discovered devices,
+        instead of an entry created in the background.
+        """
+        await self._async_claim_identity(discovery_info[CONF_HOST])
+        self._discovered = dict(discovery_info)
+        self.context["title_placeholders"] = {"name": self._discovered_title()}
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask to confirm a thermostat found during cloud setup."""
+        host = self._discovered[CONF_HOST]
+        if user_input is not None:
+            self._async_abort_entries_match({CONF_HOST: host})
+            return self.async_create_entry(
+                title=self._discovered_title(), data=self._discovered
+            )
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            description_placeholders={"name": self._discovered_title(), "host": host},
+        )
+
+    def _discovered_title(self) -> str:
+        return (
+            self._discovered.get(CONF_NAME)
+            or f"BTicino Thermostat ({self._discovered[CONF_HOST]})"
+        )
 
     async def async_step_import(
         self, import_info: dict[str, Any]

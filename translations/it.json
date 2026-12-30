@@ -35,7 +35,7 @@
       },
       "cloud": {
         "title": "Connetti al Cloud BTicino",
-        "description": "Inserisci le credenziali del tuo account cloud BTicino. Cercheremo ogni termostato registrato sul tuo account e li configureremo tutti.",
+        "description": "Inserisci le credenziali del tuo account cloud BTicino. Cercheremo ogni termostato registrato sul tuo account. Il primo a cui dai un indirizzo viene aggiunto alla fine di questa procedura; gli altri compaiono poi tra i dispositivi rilevati, dove confermi ciascuno e ne scegli l'area.",
         "data": {
           "username": "Email",
           "password": "Password"
@@ -55,6 +55,10 @@
           "host": "Indirizzo IP",
           "pin": "PIN (password locale)"
         }
+      },
+      "discovery_confirm": {
+        "title": "Aggiungi termostato",
+        "description": "Vuoi aggiungere \"{name}\" all'indirizzo {host}?"
       }
     },
     "error": {
@@ -69,8 +73,10 @@
     "abort": {
       "already_configured": "Questo termostato è già configurato.",
       "no_devices_added": "Nessun termostato è stato aggiunto — ogni gateway è stato saltato o la connessione non è riuscita.",
-      "reconfigure_successful": "Il termostato è stato aggiornato."
-    }
+      "reconfigure_successful": "Il termostato è stato aggiornato.",
+      "already_in_progress": "La configurazione di questo termostato è già in corso."
+    },
+    "flow_title": "{name}"
   },
   "entity": {
     "climate": {

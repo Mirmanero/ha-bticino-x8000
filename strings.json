@@ -35,7 +35,7 @@
       },
       "cloud": {
         "title": "Connect to BTicino Cloud",
-        "description": "Enter your BTicino cloud account credentials. We'll look up every thermostat registered to your account and set them all up.",
+        "description": "Enter your BTicino cloud account credentials. Every thermostat registered on your account is looked up. The first one you give an address to is added at the end of this procedure; the others then appear among the discovered devices, where you confirm each one and choose its area.",
         "data": {
           "username": "Email",
           "password": "Password"
@@ -55,6 +55,10 @@
           "host": "IP Address",
           "pin": "PIN (local password)"
         }
+      },
+      "discovery_confirm": {
+        "title": "Add thermostat",
+        "description": "Do you want to add \"{name}\" at {host}?"
       }
     },
     "error": {
@@ -69,8 +73,10 @@
     "abort": {
       "already_configured": "This thermostat is already configured.",
       "no_devices_added": "No thermostats were added — every gateway was either skipped or failed to connect.",
-      "reconfigure_successful": "The thermostat was updated."
-    }
+      "reconfigure_successful": "The thermostat was updated.",
+      "already_in_progress": "Setup of this thermostat is already in progress."
+    },
+    "flow_title": "{name}"
   },
   "entity": {
     "climate": {
