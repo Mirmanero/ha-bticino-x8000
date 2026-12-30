@@ -147,3 +147,32 @@ def parse_program_file(content: str, program_number: int) -> dict:
         "days": days,
         "xml": content,
     }
+
+
+def configuration_field_names(content: str) -> list[str]:
+    """Return which fields the configuration has, as paths; never a value.
+
+    The configuration holds network credentials and the location of the
+    house, so only element and attribute names leave this function.
+    """
+    if len(content.encode("utf-8")) > MAX_PROGRAM_BYTES:
+        raise ValueError("Configuration exceeds the read limit")
+    if "<!DOCTYPE" in content.upper() or "<!ENTITY" in content.upper():
+        raise ValueError("Configuration DTD/entity declarations are not supported")
+    try:
+        root = ET.fromstring(content)
+    except ET.ParseError:
+        raise ValueError("Invalid configuration XML") from None
+    if root.tag != "configuration":
+        raise ValueError("Response is not a configuration")
+    names: set[str] = set()
+
+    def walk(element, parent: str) -> None:
+        path = f"{parent}/{element.tag}" if parent else element.tag
+        names.add(path)
+        names.update(f"{path}@{attribute}" for attribute in element.attrib)
+        for child in element:
+            walk(child, path)
+
+    walk(root, "")
+    return sorted(names)
