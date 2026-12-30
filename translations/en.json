@@ -56,7 +56,8 @@
       "no_password_found": "No local password found in cloud data.",
       "host_required": "IP address is required to retrieve the PIN from cloud.",
       "pin_required": "PIN is required. Check the checkbox below to retrieve it from the cloud.",
-      "unknown": "An unexpected error occurred."
+      "unknown": "An unexpected error occurred.",
+      "already_configured": "This address is already assigned to another thermostat. Leave the field blank to skip this one."
     },
     "abort": {
       "already_configured": "This thermostat is already configured.",

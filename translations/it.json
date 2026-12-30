@@ -56,7 +56,8 @@
       "no_password_found": "Nessuna password locale trovata nei dati cloud.",
       "host_required": "L'indirizzo IP è necessario per recuperare il PIN dal cloud.",
       "pin_required": "Il PIN è obbligatorio. Spunta la casella sotto per recuperarlo dal cloud.",
-      "unknown": "Si è verificato un errore imprevisto."
+      "unknown": "Si è verificato un errore imprevisto.",
+      "already_configured": "Questo indirizzo è già assegnato a un altro termostato. Lascia il campo vuoto per saltare questo."
     },
     "abort": {
       "already_configured": "Questo termostato è già configurato.",

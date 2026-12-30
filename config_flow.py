@@ -81,6 +81,9 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors[CONF_PIN] = "pin_required"
 
             else:
+                # An entry that is connected holds the thermostat's only local
+                # session: the test below would fail, so say why instead.
+                self._async_abort_entries_match({CONF_HOST: self._host})
                 # Test connection with provided PIN
                 try:
                     await _test_connection(self._host, DEFAULT_PORT, self._pin)
@@ -243,6 +246,19 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    def _host_is_configured(self, host: str) -> bool:
+        """Return True if an existing entry already talks to this address.
+
+        The thermostat accepts one local session at a time. While an entry is
+        connected, a connection test to the same address is closed at once
+        and would be reported as "cannot connect" instead of "already
+        configured".
+        """
+        return any(
+            entry.data.get(CONF_HOST) == host
+            for entry in self._async_current_entries()
+        )
+
     def _show_cloud_gateway_form(
         self, errors: dict[str, str] | None = None, host_default: str = ""
     ) -> ConfigFlowResult:
@@ -250,7 +266,14 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="cloud_gateway",
             data_schema=vol.Schema(
-                {vol.Optional(CONF_HOST, default=host_default): str}
+                {
+                    # A suggested value, not a default: a default is submitted
+                    # again when the field is cleared, so after a failed
+                    # attempt the gateway could no longer be skipped.
+                    vol.Optional(
+                        CONF_HOST, description={"suggested_value": host_default}
+                    ): str
+                }
             ),
             errors=errors or {},
             description_placeholders={
@@ -269,6 +292,12 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
             host = user_input.get(CONF_HOST, "").strip()
 
             if host:
+                if self._host_is_configured(host) or any(
+                    host == used for _, used in self._cloud_results
+                ):
+                    return self._show_cloud_gateway_form(
+                        errors={"base": "already_configured"}, host_default=host
+                    )
                 try:
                     await _test_connection(host, DEFAULT_PORT, current.psw_open)
                 except AuthenticationError:
