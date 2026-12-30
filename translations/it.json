@@ -47,6 +47,14 @@
         "data": {
           "host": "Indirizzo IP"
         }
+      },
+      "reconfigure": {
+        "title": "Modifica indirizzo o PIN",
+        "description": "Aggiorna l'indirizzo IP o il PIN locale di questo termostato. Entità, storico e copie dei programmi vengono mantenuti.",
+        "data": {
+          "host": "Indirizzo IP",
+          "pin": "PIN (password locale)"
+        }
       }
     },
     "error": {
@@ -60,7 +68,8 @@
     },
     "abort": {
       "already_configured": "Questo termostato è già configurato.",
-      "no_devices_added": "Nessun termostato è stato aggiunto — ogni gateway è stato saltato o la connessione non è riuscita."
+      "no_devices_added": "Nessun termostato è stato aggiunto — ogni gateway è stato saltato o la connessione non è riuscita.",
+      "reconfigure_successful": "Il termostato è stato aggiornato."
     }
   },
   "entity": {

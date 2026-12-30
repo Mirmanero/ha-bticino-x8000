@@ -5,12 +5,12 @@ import logging
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, FUNCTION_HEATING, FUNCTION_COOLING
+from .identity import stable_id
 from .bticino.thermostat import Thermostat
 from .bticino.models import ThermostatStatus
 
@@ -42,9 +42,9 @@ class BticinoFunctionSelect(SelectEntity):
     def __init__(self, thermostat: Thermostat, entry: ConfigEntry) -> None:
         self._thermostat = thermostat
         self._entry = entry
-        self._attr_unique_id = f"bticino_{entry.data[CONF_HOST]}_function"
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_function"
         self._attr_device_info = {
-            "identifiers": {(DOMAIN, entry.data[CONF_HOST])},
+            "identifiers": {(DOMAIN, stable_id(entry))},
         }
 
     @property
@@ -119,8 +119,8 @@ class BticinoProgramSelect(SelectEntity):
 
     def __init__(self, manager, entry):
         self._manager = manager
-        self._attr_unique_id = f"bticino_{entry.data[CONF_HOST]}_program"
-        self._attr_device_info = {"identifiers": {(DOMAIN, entry.data[CONF_HOST])}}
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_program"
+        self._attr_device_info = {"identifiers": {(DOMAIN, stable_id(entry))}}
 
     def _options(self):
         return {p["number"]: f'{p["number"]} · {p["name"]}'
