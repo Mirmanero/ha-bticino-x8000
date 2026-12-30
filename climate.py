@@ -214,7 +214,6 @@ class BticinoClimateEntity(ClimateEntity):
             await self._async_set_mode(
                 mode="MANUAL",
                 function=self._current_function(),
-                setpoint=self._thermostat.status.setpoint,
             )
 
     async def async_set_temperature(self, **kwargs: Any) -> None:

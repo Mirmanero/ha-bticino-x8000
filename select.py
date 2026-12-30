@@ -75,7 +75,6 @@ class BticinoFunctionSelect(SelectEntity):
             await self._async_set_mode(
                 mode="MANUAL",
                 function=new_function,
-                setpoint=status.setpoint,
             )
         elif mode == "BOOST":
             await self._async_set_mode(
