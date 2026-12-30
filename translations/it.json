@@ -43,7 +43,7 @@
       },
       "cloud_gateway": {
         "title": "Termostato {index} di {total}",
-        "description": "\"{gateway_label}\". Inserisci il suo indirizzo IP locale per aggiungerlo ora, oppure lascia questo campo vuoto per saltarlo — potrai aggiungerlo in seguito da Impostazioni > Dispositivi e servizi.",
+        "description": "\"{gateway_label}\" (indirizzo MAC: {mac_address}). Inserisci il suo indirizzo IP locale per aggiungerlo ora, oppure lascia questo campo vuoto per saltarlo — potrai aggiungerlo in seguito da Impostazioni > Dispositivi e servizi.",
         "data": {
           "host": "Indirizzo IP"
         }
@@ -56,7 +56,9 @@
       "no_password_found": "Nessuna password locale trovata nei dati cloud.",
       "host_required": "L'indirizzo IP è necessario per recuperare il PIN dal cloud.",
       "pin_required": "Il PIN è obbligatorio. Spunta la casella sotto per recuperarlo dal cloud.",
-      "unknown": "Si è verificato un errore imprevisto."
+      "unknown": "Si è verificato un errore imprevisto.",
+      "already_configured": "Questo indirizzo è già assegnato a un altro termostato. Lascia il campo vuoto per saltare questo.",
+      "wrong_thermostat": "Il dispositivo a questo indirizzo ha rifiutato il PIN di questo termostato: molto probabilmente è un altro termostato. Confronta l'indirizzo MAC indicato sopra con quello che il router riporta per questo indirizzo."
     },
     "abort": {
       "already_configured": "Questo termostato è già configurato.",
