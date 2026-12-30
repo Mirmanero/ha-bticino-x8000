@@ -214,3 +214,72 @@ def test_thermostat_added_at_an_address_left_by_a_moved_entry_gets_its_own_id(mo
     entries.append(types.SimpleNamespace(unique_id="192.168.1.10_2", data={"host": "192.168.1.40"}))
     second = asyncio.run(flow.async_step_import({"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin"}))
     assert second["unique_id"] == "192.168.1.10_3"
+
+
+# --- thermostats set up from the cloud keep the name they have there ---------
+
+def bulk_flow(m, monkeypatch, gateways):
+    module, flow = load_flow(m, monkeypatch)
+    flow.hass.async_create_task = MagicMock()
+    flow.hass.config_entries.flow = types.SimpleNamespace(
+        async_init=MagicMock(side_effect=lambda domain, context, data: data))
+    flow._cloud_results = [
+        (module.PlantInfo(plant_id="P1", plant_name=plant, description=description,
+                          psw_open="fake-test-pin"), host)
+        for plant, description, host in gateways]
+    return module, flow
+
+
+def test_cloud_setup_names_every_entry_after_its_thermostat(modules, monkeypatch):
+    _, flow = bulk_flow(modules, monkeypatch, [("Casa", "Sala", "192.168.1.10"),
+                                              ("Casa", " Cucina ", "192.168.1.11")])
+    first = asyncio.run(flow._async_create_bulk_entries())
+    assert first["title"] == "Sala" and first["data"]["name"] == "Sala"
+    assert first["unique_id"] == "192.168.1.10"  # identity is still the address
+    (handed_over,) = [call.args[0] for call in flow.hass.async_create_task.call_args_list]
+    assert handed_over == {"host": "192.168.1.11", "port": 40000,
+                           "pin": "fake-test-pin", "name": "Cucina"}
+    _, importer = load_flow(modules, monkeypatch)
+    second = asyncio.run(importer.async_step_import(handed_over))
+    assert second["title"] == "Cucina" and second["data"] == handed_over
+
+
+@pytest.mark.parametrize("plant,description,title,stored", [
+    ("Casa", "", "Casa", "Casa"),                              # gateway without a description
+    ("", "", "BTicino Thermostat (192.168.1.10)", None),       # nothing usable from the cloud
+])
+def test_cloud_setup_falls_back_when_the_gateway_has_no_name(modules, monkeypatch, plant, description, title, stored):
+    _, flow = bulk_flow(modules, monkeypatch, [(plant, description, "192.168.1.10")])
+    result = asyncio.run(flow._async_create_bulk_entries())
+    assert result["title"] == title and result["data"].get("name") == stored
+
+
+def test_import_and_manual_setup_without_a_name_keep_the_address_in_the_title(modules, monkeypatch):
+    _, flow = load_flow(modules, monkeypatch)
+    plain = {"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin"}
+    assert asyncio.run(flow.async_step_import(dict(plain)))["title"] == "BTicino Thermostat (192.168.1.10)"
+    _, flow = load_flow(modules, monkeypatch)
+    manual = asyncio.run(flow.async_step_manual({"host": "192.168.1.10", "pin": "fake-test-pin"}))
+    assert manual["title"] == "BTicino Thermostat (192.168.1.10)" and "name" not in manual["data"]
+
+
+@pytest.mark.parametrize("data,expected", [
+    ({"host": "192.168.1.10", "name": "Sala"}, "Sala"),
+    ({"host": "192.168.1.10"}, "BTicino Thermostat (192.168.1.10)"),
+])
+def test_device_is_named_after_the_thermostat_when_the_name_is_known(modules, data, expected):
+    thermostat = modules.thermostat.Thermostat("offline.invalid")
+    entry = types.SimpleNamespace(unique_id="192.168.1.10", data=data)
+    entity = modules.climate.BticinoClimateEntity(thermostat, entry)
+    assert entity._attr_device_info["name"] == expected
+    assert entity._attr_device_info["identifiers"] == {("bticino_thermostat", "192.168.1.10")}
+
+
+def test_reconfigure_keeps_the_name_of_a_thermostat_set_up_from_the_cloud(modules, monkeypatch):
+    entry = types.SimpleNamespace(
+        unique_id="192.168.1.10", entry_id="one", title="Sala",
+        data={"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin", "name": "Sala"})
+    _, flow = reconfigure(modules, monkeypatch, entry)
+    asyncio.run(flow.async_step_reconfigure({"host": "192.168.1.20", "pin": "fake-test-pin"}))
+    assert entry.title == "Sala" and entry.data["name"] == "Sala" and entry.data["host"] == "192.168.1.20"
+

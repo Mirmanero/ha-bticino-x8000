@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, async_get_current_platform
 
-from .const import DOMAIN
+from .const import CONF_NAME, DOMAIN
 from .identity import stable_id
 from .bticino.thermostat import Thermostat
 from .bticino.models import ThermostatStatus
@@ -81,7 +81,8 @@ class BticinoClimateEntity(ClimateEntity):
         self._attr_unique_id = f"bticino_{stable_id(entry)}"
         self._attr_device_info = {
             "identifiers": {(DOMAIN, stable_id(entry))},
-            "name": f"BTicino Thermostat ({entry.data[CONF_HOST]})",
+            "name": entry.data.get(CONF_NAME)
+            or f"BTicino Thermostat ({entry.data[CONF_HOST]})",
             "manufacturer": "BTicino",
             "model": "Smarther Thermostat",
         }

@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 
-from .const import CONF_PIN, DEFAULT_PORT, DOMAIN
+from .const import CONF_NAME, CONF_PIN, DEFAULT_PORT, DOMAIN
 from .bticino.connection import (
     AuthenticationError,
     ConnectionError as BticinoConnectionError,
@@ -386,23 +386,33 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.flow.async_init(
                     DOMAIN,
                     context={"source": SOURCE_IMPORT},
-                    data={
-                        CONF_HOST: host,
-                        CONF_PORT: DEFAULT_PORT,
-                        CONF_PIN: gateway.psw_open,
-                    },
+                    data=self._gateway_entry_data(gateway, host),
                 )
             )
 
         await self._async_claim_identity(foreground_host)
+        data = self._gateway_entry_data(foreground_gateway, foreground_host)
         return self.async_create_entry(
-            title=f"BTicino Thermostat ({foreground_host})",
-            data={
-                CONF_HOST: foreground_host,
-                CONF_PORT: DEFAULT_PORT,
-                CONF_PIN: foreground_gateway.psw_open,
-            },
+            title=data.get(CONF_NAME) or f"BTicino Thermostat ({foreground_host})",
+            data=data,
         )
+
+    @staticmethod
+    def _gateway_entry_data(gateway: PlantInfo, host: str) -> dict[str, Any]:
+        """Entry data for a gateway set up from the cloud, with its name.
+
+        The name is the one given to the thermostat in the BTicino app (the
+        gateway description), or the plant name when it has none.
+        """
+        data = {
+            CONF_HOST: host,
+            CONF_PORT: DEFAULT_PORT,
+            CONF_PIN: gateway.psw_open,
+        }
+        name = (gateway.description or gateway.plant_name or "").strip()
+        if name:
+            data[CONF_NAME] = name
+        return data
 
     async def async_step_import(
         self, import_info: dict[str, Any]
@@ -411,6 +421,6 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
         host = import_info[CONF_HOST]
         await self._async_claim_identity(host)
         return self.async_create_entry(
-            title=f"BTicino Thermostat ({host})",
+            title=import_info.get(CONF_NAME) or f"BTicino Thermostat ({host})",
             data=import_info,
         )
