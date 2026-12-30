@@ -9,11 +9,11 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import CONF_HOST, PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import CONF_NAME, DOMAIN
 from .identity import stable_id
 from .bticino.thermostat import Thermostat
 from .bticino.models import ThermostatStatus
@@ -30,11 +30,15 @@ async def async_setup_entry(
     data = hass.data[DOMAIN][entry.entry_id]
     thermostat: Thermostat = data["thermostat"]
 
-    async_add_entities([
+    entities: list[SensorEntity] = [
         BticinoTemperatureSensor(thermostat, entry),
         BticinoHumiditySensor(thermostat, entry),
         BticinoSetpointSensor(thermostat, entry),
-    ])
+        BticinoAddressSensor(entry),
+    ]
+    if entry.data.get(CONF_NAME):
+        entities.append(BticinoNameSensor(entry))
+    async_add_entities(entities)
 
 
 class BticinoSensorBase(SensorEntity):
@@ -112,3 +116,39 @@ class BticinoSetpointSensor(BticinoSensorBase):
     @property
     def native_value(self) -> float | None:
         return self._thermostat.status.setpoint
+
+
+class BticinoEntryInfoSensor(SensorEntity):
+    """Diagnostic sensor showing a fixed fact about how the thermostat was set up.
+
+    It tells which thermostat a device is: the value comes from the config
+    entry, so it is shown even while the thermostat is unreachable. The entry
+    is reloaded when it is reconfigured, which refreshes the value.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: ConfigEntry, key: str, value: str) -> None:
+        self._attr_translation_key = key
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_{key}"
+        self._attr_native_value = value
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, stable_id(entry))},
+        }
+
+
+class BticinoAddressSensor(BticinoEntryInfoSensor):
+    """Local address the integration is configured to reach the thermostat at."""
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        super().__init__(entry, "ip_address", entry.data[CONF_HOST])
+
+
+class BticinoNameSensor(BticinoEntryInfoSensor):
+    """Name the thermostat has in the BTicino app (cloud setup only)."""
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        super().__init__(entry, "bticino_name", entry.data[CONF_NAME])
+

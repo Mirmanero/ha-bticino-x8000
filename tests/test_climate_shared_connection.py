@@ -55,14 +55,20 @@ def load_platform(m, monkeypatch, name, stubs):
     return importlib.import_module(m.climate.__package__ + "." + name)
 
 
-def test_every_entity_is_registered_under_the_entry_id_not_the_current_host(modules, monkeypatch):
-    m = modules
+def load_sensor(m, monkeypatch):
     const = sys.modules["homeassistant.const"]
     monkeypatch.setattr(const, "PERCENTAGE", "%", raising=False)
-    sensor = load_platform(m, monkeypatch, "sensor", {"homeassistant.components.sensor": {
+    monkeypatch.setattr(const, "EntityCategory",
+                        types.SimpleNamespace(DIAGNOSTIC="diagnostic"), raising=False)
+    return load_platform(m, monkeypatch, "sensor", {"homeassistant.components.sensor": {
         "SensorEntity": type("SensorEntity", (), {}),
         "SensorDeviceClass": types.SimpleNamespace(TEMPERATURE="temperature", HUMIDITY="humidity"),
         "SensorStateClass": types.SimpleNamespace(MEASUREMENT="measurement")}})
+
+
+def test_every_entity_is_registered_under_the_entry_id_not_the_current_host(modules, monkeypatch):
+    m = modules
+    sensor = load_sensor(m, monkeypatch)
     button = load_platform(m, monkeypatch, "button", {"homeassistant.components.button": {
         "ButtonEntity": type("ButtonEntity", (), {})}})
     entry, t, manager = moved_entry(), MagicMock(), MagicMock()
@@ -282,4 +288,42 @@ def test_reconfigure_keeps_the_name_of_a_thermostat_set_up_from_the_cloud(module
     _, flow = reconfigure(modules, monkeypatch, entry)
     asyncio.run(flow.async_step_reconfigure({"host": "192.168.1.20", "pin": "fake-test-pin"}))
     assert entry.title == "Sala" and entry.data["name"] == "Sala" and entry.data["host"] == "192.168.1.20"
+
+
+# --- diagnostic sensors: which thermostat is this device? --------------------
+
+def added_sensors(m, monkeypatch, entry):
+    sensor = load_sensor(m, monkeypatch)
+    hass = types.SimpleNamespace(data={"bticino_thermostat": {"one": {"thermostat": MagicMock()}}})
+    added = []
+    asyncio.run(sensor.async_setup_entry(hass, entry, added.extend))
+    return {e._attr_unique_id: e for e in added if hasattr(e, "_attr_native_value")}
+
+
+def test_thermostat_set_up_from_the_cloud_shows_its_name_and_address(modules, monkeypatch):
+    entry = moved_entry()
+    entry.data["name"] = "Sala"
+    info = added_sensors(modules, monkeypatch, entry)
+    assert {key: e._attr_native_value for key, e in info.items()} == {
+        "bticino_192.168.1.10_ip_address": "192.168.1.20",   # the configured address
+        "bticino_192.168.1.10_bticino_name": "Sala"}
+    for e in info.values():
+        assert e._attr_entity_category == "diagnostic"
+        assert e._attr_device_info["identifiers"] == {("bticino_thermostat", "192.168.1.10")}
+        assert not hasattr(e, "_attr_state_class")  # text, not a measurement
+        assert not isinstance(type(e).__dict__.get("available"), property)  # shown while offline too
+    assert {e._attr_translation_key for e in info.values()} == {"ip_address", "bticino_name"}
+
+
+def test_thermostat_without_a_known_name_only_shows_its_address(modules, monkeypatch):
+    info = added_sensors(modules, monkeypatch, moved_entry())
+    assert list(info) == ["bticino_192.168.1.10_ip_address"]
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json", "translations/it.json"])
+def test_diagnostic_sensors_have_a_translated_name(name):
+    import json
+    texts = json.loads((pathlib.Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8"))
+    for key in ("ip_address", "bticino_name"):
+        assert texts["entity"]["sensor"][key]["name"]
 

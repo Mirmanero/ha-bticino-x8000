@@ -97,6 +97,12 @@
       },
       "setpoint": {
         "name": "Setpoint"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "bticino_name": {
+        "name": "BTicino name"
       }
     },
     "select": {
