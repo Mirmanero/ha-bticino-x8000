@@ -277,6 +277,17 @@ class Thermostat:
             result["checksum_representation"] = checksum_form
         return result
 
+    async def read_regulation_bands(self) -> dict:
+        """Read only. The regulation bands (hysteresis) set on the thermostat."""
+        from .programs import parse_regulation_bands
+        if not self._conn or not self._conn.authenticated:
+            raise RuntimeError("Not connected. Call connect() first.")
+        msg = await self._conn.send_command(
+            protocol.build_get_temperature_presets(), expected_action="device_file")
+        if not msg or msg.action_id != "device_file" or msg.file_data is None:
+            raise RuntimeError("Regulation band read failed: no configuration response")
+        return parse_regulation_bands(msg.file_data)
+
     async def read_temperature_presets(self, allow_unverified: bool = False) -> dict:
         """Read only. The configuration stays in memory and is not returned/logged."""
         if not self._conn or not self._conn.authenticated:

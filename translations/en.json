@@ -47,6 +47,14 @@
         "data": {
           "host": "IP Address"
         }
+      },
+      "reconfigure": {
+        "title": "Change address or PIN",
+        "description": "Update the IP address or the local PIN of this thermostat. Its entities, history and program backups are kept.",
+        "data": {
+          "host": "IP Address",
+          "pin": "PIN (local password)"
+        }
       }
     },
     "error": {
@@ -60,7 +68,8 @@
     },
     "abort": {
       "already_configured": "This thermostat is already configured.",
-      "no_devices_added": "No thermostats were added — every gateway was either skipped or failed to connect."
+      "no_devices_added": "No thermostats were added — every gateway was either skipped or failed to connect.",
+      "reconfigure_successful": "The thermostat was updated."
     }
   },
   "entity": {
@@ -88,6 +97,18 @@
       },
       "setpoint": {
         "name": "Setpoint"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "bticino_name": {
+        "name": "BTicino name"
+      },
+      "heating_regulation_band": {
+        "name": "Heating regulation band"
+      },
+      "cooling_regulation_band": {
+        "name": "Cooling regulation band"
       }
     },
     "select": {
