@@ -1,9 +1,9 @@
 """Manual local refresh of names/programs edited in the official app."""
 from homeassistant.components.button import ButtonEntity
-from homeassistant.const import CONF_HOST
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
+from .identity import stable_id
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -19,8 +19,8 @@ class BticinoRefreshProgramsButton(ButtonEntity):
 
     def __init__(self, manager, entry):
         self._manager = manager
-        self._attr_unique_id = f"bticino_{entry.data[CONF_HOST]}_refresh_programs"
-        self._attr_device_info = {"identifiers": {(DOMAIN, entry.data[CONF_HOST])}}
+        self._attr_unique_id = f"bticino_{stable_id(entry)}_refresh_programs"
+        self._attr_device_info = {"identifiers": {(DOMAIN, stable_id(entry))}}
 
     @property
     def available(self):

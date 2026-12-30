@@ -7,10 +7,14 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT
 
-from .const import CONF_PIN, DEFAULT_PORT, DOMAIN
+from .const import CONF_NAME, CONF_PIN, DEFAULT_PORT, DOMAIN
 from .bticino.connection import (
     AuthenticationError,
     ConnectionError as BticinoConnectionError,
@@ -50,11 +54,80 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
         self._cloud_index: int = 0
         self._cloud_results: list[tuple[PlantInfo, str]] = []
 
+        # A thermostat validated during cloud setup, waiting to be confirmed.
+        self._discovered: dict[str, Any] = {}
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Entry point: let the user choose cloud setup or manual entry."""
         return self.async_show_menu(step_id="user", menu_options=["cloud", "manual"])
+
+    async def _async_claim_identity(self, host: str) -> None:
+        """Abort if `host` is already configured, else give the entry its id.
+
+        The id is the address the entry is created with and it is kept when
+        the address is changed later (reconfigure), because device and
+        entities are registered under it. An entry that has moved away may
+        therefore still own the id of the address it left: a thermostat added
+        at that address gets a suffixed id instead of being refused.
+        """
+        self._async_abort_entries_match({CONF_HOST: host})
+        taken = {entry.unique_id for entry in self._async_current_entries()}
+        unique_id, suffix = host, 2
+        while unique_id in taken:
+            unique_id, suffix = f"{host}_{suffix}", suffix + 1
+        await self.async_set_unique_id(unique_id)
+
+    # ------------------------------------------------------------------
+    # Reconfigure: the thermostat got a new address, or its PIN changed.
+    # ------------------------------------------------------------------
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change host and PIN of an existing entry, keeping its entities."""
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        old_host = entry.data[CONF_HOST]
+        old_pin = entry.data[CONF_PIN]
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            pin = user_input[CONF_PIN]
+            if (host, pin) != (old_host, old_pin):
+                try:
+                    await _test_connection(
+                        host, entry.data.get(CONF_PORT, DEFAULT_PORT), pin)
+                except AuthenticationError:
+                    errors["base"] = "invalid_auth"
+                except (BticinoConnectionError, OSError, asyncio.TimeoutError):
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected error during connection test")
+                    errors["base"] = "unknown"
+            if not errors:
+                title = entry.title
+                if title == f"BTicino Thermostat ({old_host})":
+                    title = f"BTicino Thermostat ({host})"
+                return self.async_update_reload_and_abort(
+                    entry,
+                    title=title,
+                    data={**entry.data, CONF_HOST: host, CONF_PIN: pin},
+                    reason="reconfigure_successful",
+                )
+            old_host, old_pin = host, pin
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST, default=old_host): str,
+                    vol.Required(CONF_PIN, default=old_pin): str,
+                }
+            ),
+            errors=errors,
+        )
 
     # ------------------------------------------------------------------
     # Manual setup: user already knows IP (+ optionally PIN).
@@ -92,8 +165,7 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                     _LOGGER.exception("Unexpected error during connection test")
                     errors["base"] = "unknown"
                 else:
-                    await self.async_set_unique_id(self._host)
-                    self._abort_if_unique_id_configured()
+                    await self._async_claim_identity(self._host)
                     return self.async_create_entry(
                         title=f"BTicino Thermostat ({self._host})",
                         data={
@@ -296,10 +368,10 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_create_bulk_entries(self) -> ConfigFlowResult:
         """Create a config entry for every gateway that was tested successfully.
 
-        One entry finishes this flow normally; the rest are created
-        silently via SOURCE_IMPORT flows scheduled in the background,
-        since their connection was already validated above and they
-        don't need any further user interaction.
+        One entry finishes this flow normally. Each of the others is handed
+        to a flow of its own, which Home Assistant lists among the discovered
+        devices: its connection was already validated above, so it only has
+        to be confirmed, and Home Assistant then asks for its area too.
         """
         if not self._cloud_results:
             return self.async_abort(reason="no_devices_added")
@@ -320,24 +392,69 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass.async_create_task(
                 self.hass.config_entries.flow.async_init(
                     DOMAIN,
-                    context={"source": SOURCE_IMPORT},
-                    data={
-                        CONF_HOST: host,
-                        CONF_PORT: DEFAULT_PORT,
-                        CONF_PIN: gateway.psw_open,
-                    },
+                    context={"source": SOURCE_INTEGRATION_DISCOVERY},
+                    data=self._gateway_entry_data(gateway, host),
                 )
             )
 
-        await self.async_set_unique_id(foreground_host)
-        self._abort_if_unique_id_configured()
+        await self._async_claim_identity(foreground_host)
+        data = self._gateway_entry_data(foreground_gateway, foreground_host)
         return self.async_create_entry(
-            title=f"BTicino Thermostat ({foreground_host})",
-            data={
-                CONF_HOST: foreground_host,
-                CONF_PORT: DEFAULT_PORT,
-                CONF_PIN: foreground_gateway.psw_open,
-            },
+            title=data.get(CONF_NAME) or f"BTicino Thermostat ({foreground_host})",
+            data=data,
+        )
+
+    @staticmethod
+    def _gateway_entry_data(gateway: PlantInfo, host: str) -> dict[str, Any]:
+        """Entry data for a gateway set up from the cloud, with its name.
+
+        The name is the one given to the thermostat in the BTicino app (the
+        gateway description), or the plant name when it has none.
+        """
+        data = {
+            CONF_HOST: host,
+            CONF_PORT: DEFAULT_PORT,
+            CONF_PIN: gateway.psw_open,
+        }
+        name = (gateway.description or gateway.plant_name or "").strip()
+        if name:
+            data[CONF_NAME] = name
+        return data
+
+    async def async_step_integration_discovery(
+        self, discovery_info: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """A thermostat validated during cloud setup, waiting to be confirmed.
+
+        Home Assistant asks which area a device belongs to only at the end of
+        the flow the user is looking at. Every thermostat after the first
+        therefore gets a flow of its own, shown among the discovered devices,
+        instead of an entry created in the background.
+        """
+        await self._async_claim_identity(discovery_info[CONF_HOST])
+        self._discovered = dict(discovery_info)
+        self.context["title_placeholders"] = {"name": self._discovered_title()}
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask to confirm a thermostat found during cloud setup."""
+        host = self._discovered[CONF_HOST]
+        if user_input is not None:
+            self._async_abort_entries_match({CONF_HOST: host})
+            return self.async_create_entry(
+                title=self._discovered_title(), data=self._discovered
+            )
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            description_placeholders={"name": self._discovered_title(), "host": host},
+        )
+
+    def _discovered_title(self) -> str:
+        return (
+            self._discovered.get(CONF_NAME)
+            or f"BTicino Thermostat ({self._discovered[CONF_HOST]})"
         )
 
     async def async_step_import(
@@ -345,9 +462,8 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Create an entry for a gateway already validated during bulk cloud setup."""
         host = import_info[CONF_HOST]
-        await self.async_set_unique_id(host)
-        self._abort_if_unique_id_configured()
+        await self._async_claim_identity(host)
         return self.async_create_entry(
-            title=f"BTicino Thermostat ({host})",
+            title=import_info.get(CONF_NAME) or f"BTicino Thermostat ({host})",
             data=import_info,
         )
