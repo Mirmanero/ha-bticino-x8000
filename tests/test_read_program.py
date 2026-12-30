@@ -514,3 +514,58 @@ def test_unverified_option_still_rejects_wrong_file_and_bad_structure(modules):
     msg.file_data = "<program_profile />"
     with pytest.raises(ValueError, match="not a configuration"):
         asyncio.run(thermostat(modules, msg).read_temperature_presets(allow_unverified=True))
+
+
+# --- diagnostics: everything the thermostat reports, and no secret -----------
+
+def diagnostics(m, thermostat_, entry_data=None):
+    import importlib
+    module = importlib.import_module(m.climate.__package__ + ".diagnostics")
+    hass = types.SimpleNamespace(data={"bticino_thermostat": {"one": {"thermostat": thermostat_}}})
+    entry = types.SimpleNamespace(
+        entry_id="one", title="Sala", unique_id="192.168.1.10",
+        data=entry_data or {"host": "192.168.1.10", "port": 40000, "pin": "fake-test-pin"})
+    return asyncio.run(module.async_get_config_entry_diagnostics(hass, entry))
+
+
+def test_configuration_field_names_never_carry_a_value(modules):
+    names = modules.thermostat.configuration_field_names(configuration())
+    assert "configuration/network/wlan/password" in names
+    assert "configuration/heating_and_cooling/heating_day_temperature" in names
+    assert "SECRET" not in repr(names)
+    with pytest.raises(ValueError, match="not a configuration"):
+        modules.thermostat.configuration_field_names("<program_profile />")
+    with pytest.raises(ValueError, match="DTD"):
+        modules.thermostat.configuration_field_names("<!DOCTYPE x><configuration />")
+
+
+def test_diagnostics_show_every_reported_field_and_no_secret(modules):
+    import json
+    m = modules
+    t = thermostat(m, config_reply(m))
+    t._update_status({"mode": "MANUAL", "function": "HEATING", "setpoint": "19.0",
+                      "ip": "192.168.1.10", "wifi_signal": "-61", "wifi_password": "SECRET_IN_STATE"})
+    t._handle_event(types.SimpleNamespace(action_id="device_other", params={"level": "3", "token": "SECRET_IN_EVENT"}))
+    result = diagnostics(m, t)
+    assert result["device_state"]["wifi_signal"] == "-61" and result["device_state"]["ip"] == "192.168.1.10"
+    assert result["device_state_fields_not_used"] == ["wifi_password", "wifi_signal"]
+    assert result["unused_events"] == {"device_other": ["level", "token"]}  # names only
+    assert "configuration/network/wlan/ssid" in result["configuration_field_names"]
+    assert result["entry"]["data"] == {"host": "192.168.1.10", "port": 40000, "pin": "**REDACTED**"}
+    written = json.dumps(result)  # it must also be serialisable
+    assert "SECRET" not in written and "fake-test-pin" not in written
+
+
+def test_diagnostics_are_still_produced_without_a_connection(modules):
+    t = modules.thermostat.Thermostat("offline.invalid")
+    result = diagnostics(modules, t)
+    assert result["connected"] is False and result["device_state"] == {}
+    assert result["configuration_field_names"] == "not available (RuntimeError)"
+
+
+def test_a_broken_configuration_reply_is_reported_without_quoting_it(modules):
+    msg = config_reply(modules)
+    msg.file_data = "<configuration><password>SECRET_WIFI_PASSWORD</password>"
+    result = diagnostics(modules, thermostat(modules, msg))
+    assert result["configuration_field_names"] == "not available (ValueError)"
+

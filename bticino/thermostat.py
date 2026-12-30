@@ -12,7 +12,7 @@ from typing import Callable, Optional
 from .connection import XOpenConnection
 from .models import ThermostatStatus, ParsedMessage
 from . import protocol
-from .programs import (parse_program_file, parse_temperature_presets,
+from .programs import (configuration_field_names, parse_program_file, parse_temperature_presets,
                        build_weekly_program, program_slot_presence)
 
 logger = logging.getLogger(__name__)
@@ -95,6 +95,9 @@ class Thermostat:
         self._automatic_programs: dict[str, int] = {}
         self._status_callbacks: list[Callable[[ThermostatStatus], None]] = []
         self._disconnect_callbacks: list[Callable[[], None]] = []
+        # Diagnostics: events the integration does not use, by action, with
+        # the names (never the values) of the parameters they carried.
+        self.unused_events: dict[str, list[str]] = {}
 
     @property
     def connected(self) -> bool:
@@ -308,6 +311,16 @@ class Thermostat:
             result["checksum_representation"] = checksum_form
         return result
 
+    async def read_configuration_field_names(self) -> list[str]:
+        """Read only. Which fields the configuration has; never their values."""
+        if not self._conn or not self._conn.authenticated:
+            raise RuntimeError("Not connected. Call connect() first.")
+        msg = await self._conn.send_command(
+            protocol.build_get_temperature_presets(), expected_action="device_file")
+        if not msg or msg.action_id != "device_file" or msg.file_data is None:
+            raise RuntimeError("Configuration read failed: no configuration response")
+        return configuration_field_names(msg.file_data)
+
     def _handle_event(self, msg: ParsedMessage) -> None:
         """Handle EVT messages from the connection's reader loop."""
         if msg.action_id == "device_state" and msg.params:
@@ -316,6 +329,8 @@ class Thermostat:
             self._notify_status()
         else:
             logger.debug("EVT ignored: action=%s", msg.action_id)
+            if len(self.unused_events) < 50 or msg.action_id in self.unused_events:
+                self.unused_events[msg.action_id] = sorted(msg.params or {})
 
     def _handle_disconnect(self) -> None:
         """Handle disconnection from the connection layer."""
