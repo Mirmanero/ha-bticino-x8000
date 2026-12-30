@@ -230,6 +230,72 @@ def test_function_select_surfaces_rejection(modules):
         asyncio.run(select.async_select_option("heating"))
 
 
+CHALLENGE = (
+    '<OWNMsg Profile="V3" Version="Official"><Payload><Service TYPE="SET"/>'
+    '<SeqID ID="8996ADCB-C71A-49C4-B442-67FAB7F5E21B" Progress="0"/><Address/>'
+    '<ActionID>RandomStringHMAC</ActionID><ParamList>'
+    f'<Params Random="{"01" * 64}"/></ParamList></Payload></OWNMsg>').encode()
+NACK = (
+    '<OWNMsg Profile="V3" Version="Official"><Payload><Service TYPE="RSP"/>'
+    '<SeqID ID="8996ADCB-C71A-49C4-B442-67FAB7F5E21B" Progress="1"/><Address/>'
+    '<ActionID>NackMsg</ActionID><ParamList/></Payload></OWNMsg>').encode()
+CLOSED = b""
+
+
+class HandshakePeer:
+    """Fake thermostat stream for the login handshake; no socket involved."""
+
+    def __init__(self, greeting=b"*#*1##", challenge=CHALLENGE, after_digest=CLOSED):
+        self.incoming = asyncio.Queue()
+        self.incoming.put_nowait(greeting)
+        self.challenge, self.after_digest = challenge, after_digest
+        self.sent = []
+
+    async def read(self, _size):
+        return await self.incoming.get()
+
+    def write(self, raw):
+        text = raw.decode()
+        self.sent.append(text)
+        if "OWNSetProtocol" in text:
+            self.incoming.put_nowait(self.challenge)
+        elif "ClientHandshakeHMAC" in text:
+            self.incoming.put_nowait(self.after_digest)
+
+    async def drain(self):
+        pass
+
+    def is_closing(self):
+        return False
+
+
+def authenticate(m, peer):
+    conn = m.connection.XOpenConnection("offline.invalid", password="0")
+    conn._reader = conn._writer = peer
+    conn._buffer = ""
+    asyncio.run(conn._authenticate())
+
+
+@pytest.mark.parametrize("after_digest", [CLOSED, NACK], ids=["closed", "nack"])
+def test_refused_pin_is_an_authentication_failure(modules, after_digest):
+    # Seen on a Smarther X8000: with another thermostat's PIN it closes the
+    # connection right after the client digest instead of answering NackMsg.
+    peer = HandshakePeer(after_digest=after_digest)
+    with pytest.raises(modules.connection.AuthenticationError):
+        authenticate(modules, peer)
+    assert any("ClientHandshakeHMAC" in text for text in peer.sent)
+
+
+@pytest.mark.parametrize("peer_kwargs", [{"greeting": CLOSED}, {"challenge": CLOSED}],
+                         ids=["before-greeting", "before-challenge"])
+def test_connection_closed_before_the_digest_is_not_blamed_on_the_pin(modules, peer_kwargs):
+    # Closed before any PIN-derived data was sent: e.g. the thermostat's only
+    # local session is taken. The PIN cannot be the cause.
+    with pytest.raises(modules.connection.ConnectionError) as raised:
+        authenticate(modules, HandshakePeer(**peer_kwargs))
+    assert not isinstance(raised.value, modules.connection.AuthenticationError)
+
+
 def test_diagnostic_attributes(modules):
     e, t = entity(modules)
     t.status.program_number = 3

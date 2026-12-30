@@ -326,7 +326,15 @@ class XOpenConnection:
         logger.info("Sent ClientHandshakeHMAC")
 
         # Step 7: Receive ServerHandshakeHMAC
-        server_msg = await self._read_message(timeout=AUTH_TIMEOUT)
+        try:
+            server_msg = await self._read_message(timeout=AUTH_TIMEOUT)
+        except ConnectionError as err:
+            # A Smarther X8000 that is given a PIN which is not its own does
+            # not answer NackMsg: it closes the connection. That is a refused
+            # PIN, not an unreachable thermostat.
+            raise AuthenticationError(
+                "Connection closed after ClientHandshakeHMAC - wrong password?"
+            ) from err
         if server_msg is None:
             raise AuthenticationError("No ServerHandshakeHMAC received")
 
