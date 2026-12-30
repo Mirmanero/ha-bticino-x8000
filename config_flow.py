@@ -280,6 +280,7 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                 "index": str(self._cloud_index + 1),
                 "total": str(len(self._cloud_gateways)),
                 "gateway_label": self._gateway_label(current),
+                "mac_address": current.mac_address or "—",
             },
         )
 
@@ -301,8 +302,10 @@ class BticinoThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                 try:
                     await _test_connection(host, DEFAULT_PORT, current.psw_open)
                 except AuthenticationError:
+                    # The PIN comes from the cloud, so a refusal means the
+                    # address belongs to a different thermostat.
                     return self._show_cloud_gateway_form(
-                        errors={"base": "invalid_auth"}, host_default=host
+                        errors={"base": "wrong_thermostat"}, host_default=host
                     )
                 except (BticinoConnectionError, OSError, asyncio.TimeoutError):
                     return self._show_cloud_gateway_form(

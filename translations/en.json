@@ -43,7 +43,7 @@
       },
       "cloud_gateway": {
         "title": "Thermostat {index} of {total}",
-        "description": "\"{gateway_label}\". Enter its local IP address to add it now, or leave this field blank to skip it — you can add it later from Settings > Devices & Services.",
+        "description": "\"{gateway_label}\" (MAC address: {mac_address}). Enter its local IP address to add it now, or leave this field blank to skip it — you can add it later from Settings > Devices & Services.",
         "data": {
           "host": "IP Address"
         }
@@ -57,7 +57,8 @@
       "host_required": "IP address is required to retrieve the PIN from cloud.",
       "pin_required": "PIN is required. Check the checkbox below to retrieve it from the cloud.",
       "unknown": "An unexpected error occurred.",
-      "already_configured": "This address is already assigned to another thermostat. Leave the field blank to skip this one."
+      "already_configured": "This address is already assigned to another thermostat. Leave the field blank to skip this one.",
+      "wrong_thermostat": "The device at this address refused this thermostat's PIN, so it is most likely a different thermostat. Compare the MAC address shown above with the one your router lists for this address."
     },
     "abort": {
       "already_configured": "This thermostat is already configured.",

@@ -83,6 +83,8 @@ def load_flow(m, monkeypatch, configured_hosts=()):
     monkeypatch.setattr(config_entries, "ConfigFlow", ConfigFlow, raising=False)
     monkeypatch.setattr(config_entries, "ConfigFlowResult", dict, raising=False)
     monkeypatch.setattr(config_entries, "SOURCE_IMPORT", "import", raising=False)
+    monkeypatch.setattr(config_entries, "SOURCE_INTEGRATION_DISCOVERY",
+                        "integration_discovery", raising=False)
     monkeypatch.setattr(sys.modules["homeassistant.const"], "CONF_PORT", "port", raising=False)
     module = importlib.import_module(m.climate.__package__ + ".config_flow")
     module._test_connection = AsyncMock()
@@ -156,6 +158,39 @@ def test_gateways_with_a_working_address_are_still_added(modules, monkeypatch):
     asyncio.run(flow.async_step_cloud_gateway({"host": "192.168.1.50"}))
     result = asyncio.run(flow.async_step_cloud_gateway({"host": " 192.168.1.51 "}))
     assert result["type"] == "create_entry"
-    assert result["data"] == {"host": "192.168.1.50", "port": 40000, "pin": "fake-test-pin-Sala"}
+    def connection(data):
+        return {key: data[key] for key in ("host", "port", "pin")}
+
+    assert connection(result["data"]) == {
+        "host": "192.168.1.50", "port": 40000, "pin": "fake-test-pin-Sala"}
     imported = flow.hass.config_entries.flow.async_init.call_args.kwargs["data"]
-    assert imported == {"host": "192.168.1.51", "port": 40000, "pin": "fake-test-pin-Cucina"}
+    assert connection(imported) == {
+        "host": "192.168.1.51", "port": 40000, "pin": "fake-test-pin-Cucina"}
+
+
+def test_gateway_form_shows_the_mac_address_known_to_the_cloud(modules, monkeypatch):
+    module, flow = load_flow(modules, monkeypatch)
+    flow._cloud_gateways[0].mac_address = "00:00:5E:00:53:01"
+    first = flow._show_cloud_gateway_form()
+    assert first["description_placeholders"]["mac_address"] == "00:00:5E:00:53:01"
+    flow._cloud_index = 1  # the cloud gave no MAC address for this one
+    assert flow._show_cloud_gateway_form()["description_placeholders"]["mac_address"] == "—"
+
+
+def test_refused_pin_in_cloud_setup_points_at_the_address_not_the_pin(modules, monkeypatch):
+    # The user never typed this PIN: it came from the cloud for this gateway.
+    module, flow = load_flow(modules, monkeypatch)
+    module._test_connection.side_effect = module.AuthenticationError("refused")
+    failed = asyncio.run(flow.async_step_cloud_gateway({"host": "192.168.1.50"}))
+    assert failed["errors"] == {"base": "wrong_thermostat"}
+    assert failed["description_placeholders"]["index"] == "1"
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json", "translations/it.json"])
+def test_setup_texts_cover_the_placeholders_and_errors_the_flow_uses(name):
+    import json
+    texts = json.loads((pathlib.Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8"))
+    assert "{mac_address}" in texts["config"]["step"]["cloud_gateway"]["description"]
+    for key in ("wrong_thermostat", "already_configured", "cannot_connect"):
+        assert texts["config"]["error"][key]
+
