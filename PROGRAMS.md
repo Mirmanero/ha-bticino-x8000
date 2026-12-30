@@ -66,7 +66,7 @@ These can be added to an ordinary entities card or used with `select.select_opti
 
 When a manual/boost/protection override is active, the program select has no active option. Selecting a program explicitly returns the thermostat to Automatic.
 
-The climate entity's last automatic-program memory is in RAM. After an HA restart during an override, explicitly choose a named program from the new select if the climate Auto command has no remembered program to resume.
+The climate Auto command resumes the program the thermostat reports, which it keeps reporting while it is off or overridden. If it reports none, or one that does not exist, the last program seen running since HA started is used; without that either, choose a named program from the select.
 
 ## Temperature presets
 

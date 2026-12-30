@@ -138,13 +138,77 @@ def test_unknown_program_never_sends_set(modules, number):
     assert t._conn.send_command.call_count == 1
 
 
-def test_manual_program_number_is_not_proof_of_previous_schedule(modules):
+def program_list(m, *present):
+    return response(m, "device_program_number_list", **{
+        f"program_{n}_present": "TRUE" if n in present else "FALSE" for n in range(1, 11)})
+
+
+def sent(m, t):
+    return [m.protocol.parse_message(c.args[0]) for c in t._conn.send_command.call_args_list]
+
+
+@pytest.mark.parametrize("override", ["MANUAL", "OFF", "PROTECTION", "BOOST"])
+@pytest.mark.parametrize("function", ["HEATING", "COOLING"])
+def test_reported_program_is_resumed_without_having_seen_it_running(modules, override, function):
+    # A thermostat added, or an HA restarted, while it is not in AUTOMATIC.
+    m = modules
+    params = dict(mode=override, function=function, program_number="2")
+    t = setup_thermostat(m, params, [
+        response(m, "device_state", **params), program_list(m, 1, 2, 3), response(m)])
+    assert asyncio.run(t.set_mode("AUTOMATIC", function=function)) is True
+    messages = sent(m, t)
+    assert [x.service_type for x in messages] == ["GET", "GET", "SET"]
+    assert messages[2].params["mode"] == "AUTOMATIC"
+    assert messages[2].params["function"] == function
+    assert messages[2].params["program_number"] == "2"
+
+
+def test_reported_program_wins_over_an_older_one_seen_running(modules):
+    m = modules
+    params = dict(mode="PROTECTION", function="HEATING", program_number="1")
+    t = setup_thermostat(m, dict(mode="AUTOMATIC", function="HEATING", program_number="2"),
+        [response(m, "device_state", **params), program_list(m, 1, 2), response(m)])
+    asyncio.run(t.set_mode("AUTOMATIC"))
+    assert sent(m, t)[-1].params["program_number"] == "1"
+
+
+@pytest.mark.parametrize("seen", [None, "3"])
+@pytest.mark.parametrize("slots", ["absent", "unreadable"])
+def test_reported_program_that_cannot_be_verified_is_not_used(modules, seen, slots):
     m = modules
     params = dict(mode="MANUAL", function="HEATING", program_number="9")
-    t = setup_thermostat(m, params, [response(m, "device_state", **params)])
-    with pytest.raises(RuntimeError, match="No confirmed automatic program"):
+    state = params if seen is None else dict(mode="AUTOMATIC", function="HEATING", program_number=seen)
+    t = setup_thermostat(m, state, [
+        response(m, "device_state", **params),
+        program_list(m, 1, 3) if slots == "absent" else None, response(m)])
+    if seen is None:
+        with pytest.raises(RuntimeError, match="No confirmed automatic program"):
+            asyncio.run(t.set_mode("AUTOMATIC"))
+        assert all(x.service_type == "GET" for x in sent(m, t))
+    else:
         asyncio.run(t.set_mode("AUTOMATIC"))
-    assert t._conn.send_command.call_count == 1
+        assert sent(m, t)[-1].params["program_number"] == seen
+
+
+@pytest.mark.parametrize("current,new", [("COOLING", "HEATING"), ("HEATING", "COOLING")])
+def test_switching_function_in_automatic_keeps_the_current_program(modules, current, new):
+    # Seen on an X8000: heating was never seen running, cooling was.
+    m = modules
+    params = dict(mode="AUTOMATIC", function=current, program_number="2")
+    t = setup_thermostat(m, params, [
+        response(m, "device_state", **params), program_list(m, 1, 2), response(m)])
+    assert asyncio.run(t.set_mode("AUTOMATIC", function=new)) is True
+    assert sent(m, t)[-1].params["function"] == new
+    assert sent(m, t)[-1].params["program_number"] == "2"
+
+
+def test_switching_function_returns_to_the_program_that_function_last_ran(modules):
+    m = modules
+    params = dict(mode="AUTOMATIC", function="COOLING", program_number="2")
+    t = setup_thermostat(m, dict(mode="AUTOMATIC", function="HEATING", program_number="1"),
+        [response(m, "device_state", **params), response(m)])
+    asyncio.run(t.set_mode("AUTOMATIC", function="HEATING"))
+    assert sent(m, t)[-1].params["program_number"] == "1"
 
 
 def test_new_program_selected_in_app_replaces_cached_number(modules):

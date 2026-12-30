@@ -90,8 +90,8 @@ class Thermostat:
         self.port = port
         self._conn: Optional[XOpenConnection] = None
         self._status = ThermostatStatus()
-        # Only device reports in AUTOMATIC identify a confirmed schedule.
-        # Manual/protection reports may contain a placeholder program number.
+        # Last schedule seen running, by function. Only used when the device
+        # does not report a usable program number itself.
         self._automatic_programs: dict[str, int] = {}
         self._status_callbacks: list[Callable[[ThermostatStatus], None]] = []
         self._disconnect_callbacks: list[Callable[[], None]] = []
@@ -166,15 +166,7 @@ class Thermostat:
         if not self._conn or not self._conn.authenticated:
             raise RuntimeError("Not connected. Call connect() first.")
         if mode == "AUTOMATIC" and program_number is None:
-            # Refresh first: the app may have selected a different schedule.
-            # Never infer the active schedule from the first item in a list.
-            await self.get_status()
-            program_number = self._automatic_programs.get(function)
-            if program_number is None:
-                raise RuntimeError(
-                    "No confirmed automatic program for " + function
-                    + ". Resume the desired schedule in the Thermostat app "
-                    "while this integration is connected, then retry.")
+            program_number = await self._program_to_resume(function)
         msg = await self._conn.send_command(protocol.build_set_modality(
             mode=mode,
             function=function,
@@ -187,6 +179,38 @@ class Thermostat:
                         msg.action_id, msg.params)
             return msg.action_id == "AckMsg"
         return False
+
+    async def _program_to_resume(self, function: str) -> int:
+        """Return the program AUTOMATIC must resume for `function`.
+
+        The device keeps reporting its program number while it is off, in
+        protection, manual or boost, so ask it instead of relying on what
+        was seen before: that also works after a restart and for a
+        thermostat that was never seen in AUTOMATIC. A number that differs
+        from the last schedule seen running is only used if that program
+        exists. Never infer the schedule from the first item in a list.
+
+        The device has one program number for both functions. When switching
+        function, the schedule last seen running for the new one comes
+        first; without it, the current program is kept.
+        """
+        status = await self.get_status()
+        seen = self._automatic_programs.get(function)
+        reported = status.program_number
+        switching = status.function != function
+        if (reported and reported > 0 and reported != seen
+                and not (switching and seen is not None)):
+            try:
+                slots = await self.get_program_list()
+            except RuntimeError:
+                slots = {}
+            if program_slot_presence(slots, reported) is True:
+                return reported
+        if seen is None:
+            raise RuntimeError(
+                "No confirmed automatic program for " + function
+                + ". Choose one in the active program selector.")
+        return seen
 
     async def get_program_list(self) -> Optional[dict]:
         """Read available program numbers."""
