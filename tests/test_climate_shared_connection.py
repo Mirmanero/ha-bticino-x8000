@@ -324,6 +324,90 @@ def test_thermostat_without_a_known_name_only_shows_its_address(modules, monkeyp
 def test_diagnostic_sensors_have_a_translated_name(name):
     import json
     texts = json.loads((pathlib.Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8"))
-    for key in ("ip_address", "bticino_name"):
+    for key in ("ip_address", "bticino_name",
+                "heating_regulation_band", "cooling_regulation_band"):
         assert texts["entity"]["sensor"][key]["name"]
+
+
+# --- regulation bands (hysteresis), read only ---------------------------------
+
+def band_configuration(heating="0.5", cooling="1,0", temperature_format="CELSIUS"):
+    return ("<configuration><network><wlan><password>SECRET_WIFI_PASSWORD</password></wlan></network>"
+            f"<temperature_format>{temperature_format}</temperature_format><heating_and_cooling>"
+            f"<heating_regulation_band>{heating}</heating_regulation_band>"
+            f"<cooling_regulation_band>{cooling}</cooling_regulation_band>"
+            "</heating_and_cooling></configuration>")
+
+
+def band_thermostat(m, content=None, connected=True, error=None):
+    reply = types.SimpleNamespace(action_id="device_file", file_data=content or band_configuration())
+    t = m.thermostat.Thermostat("offline.invalid")
+    t._conn = types.SimpleNamespace(
+        authenticated=connected, send_command=AsyncMock(return_value=reply, side_effect=error))
+    return t
+
+
+def test_regulation_bands_are_the_only_thing_read_from_the_configuration(modules):
+    result = asyncio.run(band_thermostat(modules).read_regulation_bands())
+    assert result == {"temperature_format": "CELSIUS", "heating": 0.5, "cooling": 1.0}
+    sent = band_thermostat(modules)
+    asyncio.run(sent.read_regulation_bands())
+    request = sent._conn.send_command.call_args.args[0]
+    assert 'TYPE="GET"' in request and 'TYPE="SET"' not in request  # nothing is written
+
+
+@pytest.mark.parametrize("heating", ["", "abc", "nan"])
+def test_a_missing_or_unreadable_band_is_unknown_not_an_error(modules, heating):
+    content = band_configuration(heating=heating)
+    assert asyncio.run(band_thermostat(modules, content).read_regulation_bands())["heating"] is None
+    without = "<configuration><temperature_format>CELSIUS</temperature_format></configuration>"
+    assert asyncio.run(band_thermostat(modules, without).read_regulation_bands()) == {
+        "temperature_format": "CELSIUS", "heating": None, "cooling": None}
+
+
+def band_sensors(m, monkeypatch, thermostat):
+    sensor = load_sensor(m, monkeypatch)
+    monkeypatch.setattr(sys.modules["homeassistant.const"].UnitOfTemperature, "FAHRENHEIT", "F", raising=False)
+    bands = sensor.RegulationBands(thermostat)
+    entities = [sensor.BticinoRegulationBandSensor(thermostat, moved_entry(), bands, function)
+                for function in ("heating", "cooling")]
+    for entity in entities:
+        entity.async_write_ha_state = MagicMock()
+    return entities
+
+
+def test_both_band_sensors_share_one_read_of_the_configuration(modules, monkeypatch):
+    t = band_thermostat(modules)
+    heating, cooling = band_sensors(modules, monkeypatch, t)
+
+    async def refresh_both():
+        await asyncio.gather(heating._async_refresh(), cooling._async_refresh())
+
+    asyncio.run(refresh_both())
+    assert (heating.native_value, cooling.native_value) == (0.5, 1.0)
+    assert heating.native_unit_of_measurement == "C"
+    assert t._conn.send_command.await_count == 1
+    assert [e._attr_unique_id for e in (heating, cooling)] == [
+        "bticino_192.168.1.10_heating_regulation_band", "bticino_192.168.1.10_cooling_regulation_band"]
+    assert heating._attr_entity_category == "diagnostic"
+    heating.async_write_ha_state.assert_called()
+    cooling.async_write_ha_state.assert_called()
+
+
+def test_band_follows_the_thermostat_temperature_format(modules, monkeypatch):
+    t = band_thermostat(modules, band_configuration(temperature_format="FAHRENHEIT"))
+    heating, _ = band_sensors(modules, monkeypatch, t)
+    asyncio.run(heating._async_refresh())
+    assert heating.native_unit_of_measurement == "F"
+
+
+@pytest.mark.parametrize("connected,error", [(False, None), (True, RuntimeError("no reply"))])
+def test_band_stays_unknown_and_is_read_again_later_when_the_read_fails(modules, monkeypatch, connected, error):
+    t = band_thermostat(modules, connected=connected, error=error)
+    heating, _ = band_sensors(modules, monkeypatch, t)
+    asyncio.run(heating._async_refresh())
+    assert heating.native_value is None
+    t._conn = band_thermostat(modules)._conn  # the thermostat answers now
+    asyncio.run(heating._async_refresh())
+    assert heating.native_value == 0.5
 

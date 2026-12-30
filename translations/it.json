@@ -103,6 +103,12 @@
       },
       "bticino_name": {
         "name": "Nome BTicino"
+      },
+      "heating_regulation_band": {
+        "name": "Banda di regolazione riscaldamento"
+      },
+      "cooling_regulation_band": {
+        "name": "Banda di regolazione raffrescamento"
       }
     },
     "select": {

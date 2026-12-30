@@ -70,6 +70,34 @@ def program_slot_presence(params: dict, number: int) -> bool | None:
     return None
 
 
+def parse_regulation_bands(content: str) -> dict:
+    """Return only the regulation bands (hysteresis) of the configuration.
+
+    A band the configuration does not have, or that is not a number, is
+    None: this is read-only information and must never raise for that.
+    """
+    if len(content.encode("utf-8")) > MAX_PROGRAM_BYTES:
+        raise ValueError("Configuration exceeds the read limit")
+    if "<!DOCTYPE" in content.upper() or "<!ENTITY" in content.upper():
+        raise ValueError("Configuration DTD/entity declarations are not supported")
+    try:
+        root = ET.fromstring(content)
+    except ET.ParseError:
+        raise ValueError("Invalid configuration XML") from None
+    if root.tag != "configuration":
+        raise ValueError("Response is not a configuration")
+    result: dict = {
+        "temperature_format": (root.findtext(".//temperature_format") or "").strip().upper()}
+    for function in ("heating", "cooling"):
+        text = root.findtext(f"heating_and_cooling/{function}_regulation_band") or ""
+        try:
+            value = float(text.strip().replace(",", "."))
+            result[function] = value if math.isfinite(value) else None
+        except ValueError:
+            result[function] = None
+    return result
+
+
 def parse_temperature_presets(content: str) -> dict:
     """Return an explicit allowlist; never expose raw config/network fields."""
     if len(content.encode("utf-8")) > MAX_PROGRAM_BYTES:
